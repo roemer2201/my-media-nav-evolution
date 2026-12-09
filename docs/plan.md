@@ -11,8 +11,8 @@ Provide a tested way back to the original software and a test protocol.
 |---|---|---|
 | 2 | Read-only analysis of the 9.1.3 package, Blue.exe and UpgradeManager | done, see [analysis-913-phase2.md](analysis-913-phase2.md) |
 | 2b | Read-only analysis of format/copy/marker flow, recovery, rollback, repack round-trip | done, see [analysis-913-phase2b.md](analysis-913-phase2b.md) |
-| 3 | Offline patch tool: verify original hash and byte preimage, change exactly one byte, produce variants BT5 and BT3, byte-compare result | open |
-| 4 | Offline package builder (ULC2), patch package and rollback package, round-trip verification | open |
+| 3 | Offline patch tool: verify original hash and byte preimage, change exactly one byte, byte-compare result | done (BT5), see [packages-x01-x02.md](packages-x01-x02.md) |
+| 4 | Offline package builder (ULC2), patch package and rollback package, round-trip verification | done: X01 (BT5) and X02 (rollback), B-min |
 | 5 | Install on the car - ONLY after explicit approval, with an original (not third-party) package | open |
 | 6 | Documentation and test protocol | ongoing |
 
@@ -41,12 +41,17 @@ byte-identical to the original. Phase 2b confirmed this from the code, provided 
 Caveat: if the rollback package stays on the USB stick, it will be offered again
 ("9.1.3.X02" > "9.1.3").
 
-## Phase 2b results (2026-12-09), decisions pending
+## Decisions (2026-12-09, after phase 2b)
+- Package scope **B-min** (firmware.hex, Blue.exe, Version_Info.txt) - owner decision.
+- Threshold **5** (BT5) - owner decision. BT3 only if BT5 is stable but too slow.
+- X01 = BT5 patch, X02 = rollback to the original files.
+
+## Phase 2b results (2026-12-09)
 - A normal upgrade.lgu formats only the staging partition (Storage Card3), not the system or
   navigation partition (partition mapping inferred). Only files present in the package are copied.
-- Proposal **B-min**: package with only firmware.hex, Blue.exe and Version_Info.txt (instead of
-  the complete System folder). Owner decision pending.
-- Patch value: recommendation 5 first. Owner decision pending.
+- Proposal B-min: package with only firmware.hex, Blue.exe and Version_Info.txt (instead of
+  the complete System folder). Accepted.
+- Patch value: recommendation 5 first. Accepted.
 - Repack: the original package is rebuilt byte-identically by tools/lgu_build.py.
 
 ## Open questions

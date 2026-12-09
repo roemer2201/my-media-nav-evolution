@@ -16,7 +16,12 @@ Commands:
       lgu.read_package and Python's zipfile (independent ZipCrypto implementation) and compare
       every file with the original. Nothing is written to disk.
 
-Nothing here writes a package to disk yet; building installable packages is phase 4.
+  build <base.lgu> <out/upgrade.lgu> --content S --ctime T [--member ZIPNAME=FILE ...] [--keep ZIPNAME ...]
+      Write a package that contains only the given members, in the member order of the base
+      package, with the base header and per-member metadata. Encryption headers are derived
+      from the content, so the same inputs give the same file. The result is re-read from
+      disk and verified; a MANIFEST.txt with all hashes is written next to it.
+
 Run with python3 -I. Uses lgu.py for the XOR tables and passwords (from a MediaNavMods checkout).
 """
 import argparse
@@ -267,9 +272,68 @@ def cmd_selftest(a):
     return 0 if ok else 1
 
 
+def cmd_build(a):
+    data, payload, info, pwd = lgu.read_package(a.base)
+    if os.path.exists(a.out) or os.path.exists(a.out + ".MANIFEST.txt"):
+        sys.exit("refusing: %s exists" % a.out)
+    if os.path.basename(a.out) != "upgrade.lgu":
+        sys.exit("output file must be named upgrade.lgu (the updater only looks for \\MD\\upgrade.lgu)")
+    entries, _ = parse_zip(payload)
+    z = zipfile.ZipFile(io.BytesIO(payload))
+    want = {}
+    for spec in a.member:
+        name, path = spec.split("=", 1)
+        want[name] = open(path, "rb").read()
+    for name in a.keep:
+        want[name] = z.read(name, pwd=pwd)
+    by_name = {e["name"].decode("cp437"): e for e in entries}
+    missing = [n for n in want if n not in by_name]
+    if missing:
+        sys.exit("not in base package (no template): %r" % missing)
+    built, expect = [], []
+    for e in entries:  # keep the member order of the original package
+        name = e["name"].decode("cp437")
+        if name in want:
+            plain = want[name]
+            # deterministic encryption header, so that a rebuild gives the same file
+            seed = hashlib.sha256(b"lgu_build\0" + e["name"] + b"\0" + plain).digest()
+            built.append(new_entry(e, plain, pwd, rnd=lambda n, s=seed: s[:n]))
+            expect.append((name, plain))
+    pkg = wrap(write_zip(built), data[:1024], info["magic"], content=a.content, ctime=a.ctime)
+    with open(a.out, "xb") as f:
+        f.write(pkg)
+    # verify from disk with the normal reader and Python's zipfile
+    back, bpayload, binfo, _ = lgu.read_package(a.out)
+    ok = back == pkg and binfo["length_matches"] and binfo["crc_matches"]
+    ok = ok and binfo["content"] == a.content and binfo["label"] == info["label"]
+    ok = ok and back[0x1c:CONTENT_OFF] == data[0x1c:CONTENT_OFF] and back[:0x0c] == data[:0x0c]
+    rz = zipfile.ZipFile(io.BytesIO(bpayload))
+    ok = ok and [i.filename for i in rz.infolist()] == [n for n, _ in expect]
+    lines = ["package  %s  %d bytes  %s" % (binfo["sha256"], len(back), a.out),
+             "content  %s  (header 0x2dc)" % a.content,
+             "ctime    %d" % a.ctime]
+    for name, plain in expect:
+        got = rz.read(name, pwd=pwd)
+        ok = ok and got == plain
+        lines.append("member   %s  %9d  %s" % (hashlib.sha256(got).hexdigest(), len(got), name))
+    lines.append("verify   %s" % ("OK" if ok else "FAILED"))
+    with open(a.out + ".MANIFEST.txt", "x") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    return 0 if ok else 1
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("build")
+    s.add_argument("base", help="original package used as template (header, member metadata)")
+    s.add_argument("out", help="output path, must be named upgrade.lgu and must not exist")
+    s.add_argument("--content", required=True, help="version string for header 0x2dc")
+    s.add_argument("--ctime", type=int, required=True, help="header time (time_t)")
+    s.add_argument("--member", action="append", default=[], help="ZIPNAME=LOCALFILE (new content)")
+    s.add_argument("--keep", action="append", default=[], help="ZIPNAME taken unchanged from base")
+    s.set_defaults(fn=cmd_build)
     s = sub.add_parser("roundtrip")
     s.add_argument("lgu")
     s.add_argument("--crypto", nargs="*", default=[])

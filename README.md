@@ -7,7 +7,7 @@ First goal: reduce the Bluetooth music (A2DP) start delay. Blue.exe waits until 
 of about 20 KB are queued before it starts playback (about 1.2-1.3 s), and it rebuilds this
 reserve after every pause or track change. A one-byte change of that threshold is the planned patch.
 
-**Status:** analysis done, nothing installed on the car yet. Every step that touches the unit
+**Status:** analysis done, patch package X01 (BT5) and rollback X02 built offline, nothing installed on the car yet. Every step that touches the unit
 needs explicit approval.
 
 ## Documentation
@@ -16,6 +16,8 @@ needs explicit approval.
   LGU format, Blue.exe buffer logic with addresses, UpgradeManager version check and payload handling
 - [docs/analysis-913-phase2b.md](docs/analysis-913-phase2b.md) - install flow, formatting, markers,
   USB recovery, rollback, repack round-trip, choice of the patch value
+- [docs/packages-x01-x02.md](docs/packages-x01-x02.md) - patch package X01 (BT5) and rollback X02:
+  inputs, hashes, verification, test protocol draft
 
 ## Tools (`tools/`)
 All tools are read-only and static; they never execute firmware code. ASCII only.
@@ -26,7 +28,8 @@ All tools are read-only and static; they never execute firmware code. ASCII only
 | `pe_imports.py` | PE imports of WinCE binaries, COREDLL ordinals resolved to names |
 | `mips_scan.py` | capstone helpers: IAT references, immediate search, disassembly, function bounds from .pdata |
 | `fsum.py` | function summaries (string references, IAT calls, direct calls), string xrefs, callers |
-| `lgu_build.py` | ZIP/ZipCrypto/LGU writer; `roundtrip` rebuilds an original package byte-identically, `selftest` builds in memory and reads back (writes no package) |
+| `lgu_build.py` | ZIP/ZipCrypto/LGU writer; `roundtrip` rebuilds an original package byte-identically, `selftest` builds in memory, `build` writes and verifies a package |
+| `patch_blue.py` | one-byte threshold patch of Blue.exe 9.1.3 with hash, preimage and diff checks |
 
 Setup:
 
