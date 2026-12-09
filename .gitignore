@@ -1,0 +1,9 @@
+# firmware and extracted content never go into git
+*.lgu
+*.bin
+*.hex
+firmwares/
+extracted/
+thirdparty/
+__pycache__/
+*.pyc
