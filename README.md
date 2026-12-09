@@ -14,6 +14,8 @@ needs explicit approval.
 - [docs/plan.md](docs/plan.md) - phases, decisions, way back to the original software, open points
 - [docs/analysis-913-phase2.md](docs/analysis-913-phase2.md) - analysis of the 9.1.3 package:
   LGU format, Blue.exe buffer logic with addresses, UpgradeManager version check and payload handling
+- [docs/analysis-913-phase2b.md](docs/analysis-913-phase2b.md) - install flow, formatting, markers,
+  USB recovery, rollback, repack round-trip, choice of the patch value
 
 ## Tools (`tools/`)
 All tools are read-only and static; they never execute firmware code. ASCII only.
@@ -23,6 +25,8 @@ All tools are read-only and static; they never execute firmware code. ASCII only
 | `lgu.py` | `info`, `list`, `extract` for LGU0/ULC2 packages; verifies header length and CRC, writes a SHA-256 manifest |
 | `pe_imports.py` | PE imports of WinCE binaries, COREDLL ordinals resolved to names |
 | `mips_scan.py` | capstone helpers: IAT references, immediate search, disassembly, function bounds from .pdata |
+| `fsum.py` | function summaries (string references, IAT calls, direct calls), string xrefs, callers |
+| `lgu_build.py` | ZIP/ZipCrypto/LGU writer; `roundtrip` rebuilds an original package byte-identically, `selftest` builds in memory and reads back (writes no package) |
 
 Setup:
 
