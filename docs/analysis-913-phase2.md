@@ -23,7 +23,7 @@ Note: MediaNavMods dir2lgu.cpp writes the CRC of the ZIP BEFORE XOR into 0x18. T
 package stores the CRC of the payload AFTER XOR (verified). Our builder will follow the original.
 
 Top level of the payload (`upgrade/`): booter_standalone.bin, firmware.hex, ulc_dab_bc_LGe.bin,
-ulc_dab_uc_LGe.bin, `Storage Card/NK.bin`, `Storage Card/System/...` (20 entries incl. Blue.exe,
+ulc_dab_uc_LGe.bin, `Storage Card/NK.bin`, `Storage Card/System/...` (6772 files recursively incl. Blue.exe,
 UpgradeManager.exe, MicomManager.exe, Version_Info.txt), `Storage Card4/NNG/...` (108 files).
 
 Version_Info.txt: 5 bytes ASCII "9.1.3", no newline, no BOM.
@@ -100,7 +100,7 @@ handling of Storage Card4/NNG when absent.
 
 ## 4. Assessment
 - A unique one-byte patch is possible: offset 0x1670c, 0x0b -> 0x05 or 0x03.
-- The PE checksum field is 0 in the original, so no checksum can be in effect for this file.
+- The original PE checksum field is zero. This alone does not establish which integrity checks run on the unit.
 - Version strings: "9.1.3.BT5" > "9.1.3" lexically. A rollback package needs a string greater
   than the patch package (e.g. a monotonically increasing suffix).
 

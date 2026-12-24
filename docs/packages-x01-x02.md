@@ -26,18 +26,26 @@ Header time 1796774400 (2026-12-09 00:00 UTC). Builds are deterministic: the sam
 the same file (checked). Member order as in the base package: firmware.hex, Blue.exe,
 Version_Info.txt.
 
-Commands:
+The examples use the repository root and the BASE, OUT and MEDIANAV_WORKDIR variables
+from the [README](../README.md). Prepare the three external build directories and the nine-byte
+Version_Info-X01.txt input first. Each output must be new.
 
-    python3 -I tools/patch_blue.py ".../Storage Card/System/Blue.exe" build/inputs/Blue-bt5.exe 5
-    python3 -I tools/lgu_build.py build <base.lgu> build/X01-bt5/upgrade.lgu --content 9.1.3.X01 \
+The builder checks the 9.1.3 base header and requires the original firmware.hex via `--keep`.
+For X01 and X02 it also checks the three member names, the Blue.exe hash and the exact version
+file bytes above. These checks detect mixed inputs. They cannot establish the provenance of
+the base package or confirm the software on a unit.
+
+    BUILD="${MEDIANAV_WORKDIR:?}/build"
+    python3 -I tools/patch_blue.py "${OUT:?}/upgrade/Storage Card/System/Blue.exe" "${BUILD}/inputs/Blue-bt5.exe" 5
+    python3 -I tools/lgu_build.py build "${BASE:?}" "${BUILD}/X01-bt5/upgrade.lgu" --content 9.1.3.X01 \
         --ctime 1796774400 --keep upgrade/firmware.hex \
-        --member "upgrade/Storage Card/System/Blue.exe=build/inputs/Blue-bt5.exe" \
-        --member "upgrade/Storage Card/System/Version_Info.txt=build/inputs/Version_Info-X01.txt"
-    python3 -I tools/lgu_build.py build <base.lgu> build/X02-rollback/upgrade.lgu --content 9.1.3.X02 \
+        --member "upgrade/Storage Card/System/Blue.exe=${BUILD}/inputs/Blue-bt5.exe" \
+        --member "upgrade/Storage Card/System/Version_Info.txt=${BUILD}/inputs/Version_Info-X01.txt"
+    python3 -I tools/lgu_build.py build "${BASE:?}" "${BUILD}/X02-rollback/upgrade.lgu" --content 9.1.3.X02 \
         --ctime 1796774400 --keep upgrade/firmware.hex \
         --keep "upgrade/Storage Card/System/Blue.exe" --keep "upgrade/Storage Card/System/Version_Info.txt"
 
-## Verification (all passed)
+## Original offline verification (2026-12-09)
 - Re-read from disk: length field, CRC32 of the XORed payload, label, content string; header
   bytes outside the changed fields equal to the base package.
 - Members read back with Python's zipfile (independent ZipCrypto/inflate) equal the inputs.
@@ -48,12 +56,13 @@ Commands:
   "*MEDIA-NAV2*"; "9.1.3.X01" > "9.1.3", "9.1.3.X02" > "9.1.3.X01" (lexical, like wcscmp).
 - Rebuild with the same inputs gives the same SHA-256.
 
-Not verifiable offline: extraction by the unit's own unzip code, copy success on the unit,
-the MICOM reflash, and whether the unit runs exactly this 9.1.3 build.
+Offline tests cannot confirm the unit's extraction or copy results, the MCU response, or
+whether the unit runs exactly this 9.1.3 build.
 
 ## Before phase 5 (owner)
 1. Confirm the software version on the unit.
-2. Preferably compare Blue.exe, Version_Info.txt and firmware.hex with an official 9.1.3 package.
+2. The [project plan](plan.md) calls for an official source package before installation.
+   The third-party builds recorded above are for offline review only.
 3. Explicit approval for the installation.
 
 ## Test protocol draft (phase 5 / 6)
@@ -66,16 +75,16 @@ Preparation
 - USB stick FAT32, only `upgrade.lgu` (X01) in the root. Keep the X02 stick ready.
 
 Installation
-- Stable power: engine running (or a charger); do not switch off, do not remove the stick
-  until the unit has rebooted and the update screen is gone.
+- Follow the manufacturer's power and update precautions for the specific unit.
 - After completion remove the stick (otherwise the package is offered again only if its string
   is greater than the installed one; X01 equals the installed one and is ignored).
 
 Checks after installation
 - Displayed version (expected 9.1.3.X01, if the unit shows Version_Info.txt).
 - Bluetooth: pairing still present or re-pair, hands-free call in and out, A2DP playback.
-- Same measurements as the baseline; 15-20 minutes of streaming while driving, count dropouts.
+- Repeat the baseline measurements and count dropouts over 15-20 minutes of streaming while parked.
 - Other functions briefly: radio, USB, parking sensor beeps, navigation start.
 
 Rollback criteria
-- Any Bluetooth function worse than before, dropouts, crashes: install X02 from the second stick.
+- If Bluetooth regresses, drops out or crashes, stop testing. X02 is an untested rollback
+  candidate and requires the same checks and approval as X01.

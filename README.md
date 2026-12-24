@@ -3,12 +3,14 @@
 Tools and notes for modifying the software of a **Dacia Media Nav Evolution (first generation,
 software 9.1.3)**: Windows CE 6.0, MIPS32 little-endian, LG, update packages `upgrade.lgu` (ULC2).
 
-First goal: reduce the Bluetooth music (A2DP) start delay. Blue.exe waits until 11 audio buffers
-of about 20 KB are queued before it starts playback (about 1.2-1.3 s), and it rebuilds this
-reserve after every pause or track change. A one-byte change of that threshold is the planned patch.
+The first goal is to reduce Bluetooth music (A2DP) start delay. The original Blue.exe waits for
+11 audio buffers of about 20 KB each. The offline BT5 patch lowers that threshold to five.
+The estimated reserve drops from 1.17-1.28 s to 0.53-0.58 s. Actual latency remains unmeasured.
 
-**Status:** analysis done, patch package X01 (BT5) and rollback X02 built offline, nothing installed on the car yet. Every step that touches the unit
-needs explicit approval.
+**Offline status.** X01 (BT5) and X02 (rollback) were built from a third-party copy of 9.1.3.
+Neither package has been tested on the unit. X02 can only restore the two system files if the
+updater copies them successfully. Both packages request a MICOM update and may affect settings.
+Every step that touches the unit needs explicit approval.
 
 ## Documentation
 - [docs/plan.md](docs/plan.md) - phases, decisions, way back to the original software, open points
@@ -20,12 +22,13 @@ needs explicit approval.
   inputs, hashes, verification, test protocol draft
 
 ## Tools (`tools/`)
-All tools are read-only and static; they never execute firmware code. ASCII only.
+All tools run offline and leave their inputs unchanged. They never run firmware code.
+Extraction, patching and building create new files. Keep those outputs outside the repository.
 
 | Tool | Purpose |
 |---|---|
 | `lgu.py` | `info`, `list`, `extract` for LGU0/ULC2 packages; verifies header length and CRC, writes a SHA-256 manifest |
-| `pe_imports.py` | PE imports of WinCE binaries, COREDLL ordinals resolved to names |
+| `pe_imports.py` | PE imports of WinCE binaries, with COREDLL names when the ordinal map is available |
 | `mips_scan.py` | capstone helpers: IAT references, immediate search, disassembly, function bounds from .pdata |
 | `fsum.py` | function summaries (string references, IAT calls, direct calls), string xrefs, callers |
 | `lgu_build.py` | ZIP/ZipCrypto/LGU writer; `roundtrip` rebuilds an original package byte-identically, `selftest` builds in memory, `build` writes and verifies a package |
@@ -47,13 +50,28 @@ Run with `python3 -I`. The tools expect a separate working directory (default
   - https://github.com/yosicovich/MediaNavMods (XOR tables of the LGU format, `pc/lgutool`)
   - https://github.com/m-a-x-s-e-e-l-i-g/MediaNav-to-Evolution-Upgrade (analysis of 7.0.5.MD, COREDLL ordinal map)
 
-Example:
+The environment variable selects the reference checkouts. File arguments are relative to the
+current directory unless an absolute path is given. Run this example from the repository root.
 
 ```
-python3 -I tools/lgu.py info firmwares/.../upgrade.lgu
-python3 -I tools/lgu.py extract firmwares/.../upgrade.lgu extracted/913
-~/.venvs/medianav/bin/python -I tools/mips_scan.py ".../Blue.exe" dis 0x27300 20
+export MEDIANAV_WORKDIR="${MEDIANAV_WORKDIR:-/local/share/media-nav-evolution-mod}"
+BASE="${MEDIANAV_WORKDIR}/firmwares/gps-carminat-com/upgrade.lgu"
+OUT="${MEDIANAV_WORKDIR}/extracted/913"
+python3 -I tools/lgu.py info "${BASE}"
+python3 -I tools/lgu.py extract "${BASE}" "${OUT}"
+~/.venvs/medianav/bin/python -I tools/mips_scan.py "${OUT}/upgrade/Storage Card/System/Blue.exe" dis 0x27300 20
 ```
+
+The info command prints the header even on a length or payload CRC mismatch and exits nonzero.
+Other commands reject such packages. Extraction needs a new or empty directory and writes
+two files alongside it, with the suffixes `.MANIFEST.sha256` and `.lguinfo.json`.
+Existing outputs are never overwritten.
+
+## Tests
+Run the regression suite from the repository root after installing the dependencies.
+It uses synthetic archives and PE files. No device, firmware or external checkout is needed.
+
+    ~/.venvs/medianav/bin/python -I -m unittest discover -s tests -v
 
 ## Not in this repository
 No firmware files, no extracted firmware content, no third-party code. Firmware and third-party

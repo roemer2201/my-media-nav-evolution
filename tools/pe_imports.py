@@ -36,17 +36,34 @@ def imports(path, ordmap):
     return base, out
 
 
+def load_ordinals(path=None):
+    """Keep ordinal-only output useful without a local map. Explicit paths must exist."""
+    try:
+        with open(DEFAULT_MAP if path is None else path, encoding="utf-8") as f:
+            ordinals = json.load(f)
+        if not isinstance(ordinals, dict) or not all(isinstance(name, str) for name in ordinals.values()):
+            raise ValueError("expected a JSON object mapping ordinals to names")
+        return ordinals
+    except FileNotFoundError:
+        if path is not None:
+            raise
+        print(f"warning: COREDLL ordinal map not found: {DEFAULT_MAP}", file=sys.stderr)
+        return {}
+
+
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("binary")
-    ap.add_argument("--ordinals", default=DEFAULT_MAP)
-    ap.add_argument("--filter", default="")
+    ap.add_argument("--ordinals", help="COREDLL JSON map (default under MEDIANAV_WORKDIR)")
+    ap.add_argument("--filter", default="", help="case-insensitive substring of the import name")
     a = ap.parse_args()
-    ordmap = json.load(open(a.ordinals))
-    base, imps = imports(a.binary, ordmap)
+    try:
+        _, imps = imports(a.binary, load_ordinals(a.ordinals))
+    except (OSError, ValueError, pefile.PEFormatError) as exc:
+        ap.exit(1, f"error: {exc}\n")
     for i in imps:
         if a.filter.lower() in (i["name"] or "").lower():
-            print("%-12s ord=%-5s iat=0x%08x %s" % (i["dll"], i["ordinal"], i["iat_va"], i["name"]))
+            print(f"{i['dll']:<12} ord={i['ordinal']!s:<5} iat=0x{i['iat_va']:08x} {i['name']}")
 
 
 if __name__ == "__main__":

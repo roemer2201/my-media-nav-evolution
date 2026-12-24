@@ -10,26 +10,26 @@ Address constants are recovered from lui + addiu/lw/ori pairs within a short win
 references can be missed (e.g. when the high half is computed elsewhere). Strings are decoded as
 UTF-16LE when they look like it, otherwise as ASCII. Nothing is executed.
 """
-import json
+import argparse
 import os
 import sys
 
+import pefile
+
 # python3 -I drops the script directory from sys.path; add our own tools directory explicitly.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pe_imports  # noqa: E402
-from mips_scan import Image
+import pe_imports
+from mips_scan import Image, number
 
 WINDOW = 96
 
 
 def read_string(img, va):
     try:
-        off = img.va_to_off(va)
-    except Exception:
+        off, end = img.file_range(va)
+    except ValueError:
         return None
-    if off is None or off >= len(img.data):
-        return None
-    raw = img.data[off:off + 512]
+    raw = img.data[off:min(end, off + 512)]
     # UTF-16LE: printable low byte, zero high byte
     if len(raw) >= 4 and raw[1] == 0 and 0x20 <= raw[0] < 0x7f:
         chars = []
@@ -41,7 +41,7 @@ def read_string(img, va):
                 return None
             chars.append(chr(c))
         if len(chars) >= 2:
-            return "L\"%s\"" % "".join(chars).encode("unicode_escape").decode("ascii")
+            return 'L"{}"'.format("".join(chars).encode("unicode_escape").decode("ascii"))
         return None
     chars = []
     for b in raw:
@@ -51,14 +51,18 @@ def read_string(img, va):
             return None
         chars.append(chr(b))
     if len(chars) >= 3:
-        return "\"%s\"" % "".join(chars).encode("unicode_escape").decode("ascii")
+        return '"{}"'.format("".join(chars).encode("unicode_escape").decode("ascii"))
     return None
 
 
 def load_iat(path):
-    ordmap = json.load(open(pe_imports.DEFAULT_MAP))
+    ordmap = pe_imports.load_ordinals()
     _, imps = pe_imports.imports(path, ordmap)
-    return {i["iat_va"]: "%s!%s" % (i["dll"].split(".")[0], i["name"] or "ord%d" % i["ordinal"]) for i in imps}
+    out = {}
+    for item in imps:
+        name = item["name"] or f"ord{item['ordinal']}"
+        out[item["iat_va"]] = f"{item['dll'].split('.')[0]}!{name}"
+    return out
 
 
 def ops_of(ins):
@@ -75,7 +79,7 @@ def annotate(img, iat, insns):
             hi[ops[0]] = (int(ops[1], 0) << 16, ins.address)
             continue
         if m == "jal":
-            yield ins, "call 0x%08x" % int(ops[0], 0)
+            yield ins, f"call 0x{int(ops[0], 0):08x}"
             continue
         base = imm = None
         if m in ("addiu", "ori") and len(ops) == 3:
@@ -92,48 +96,59 @@ def annotate(img, iat, insns):
             continue
         s = read_string(img, va)
         if s:
-            yield ins, "str 0x%08x %s" % (va, s)
+            yield ins, f"str 0x{va:08x} {s}"
 
 
-def func_insns(img, va):
-    f = img.func_of(va)
-    if not f:
-        sys.exit("0x%08x is not inside a .pdata function" % va)
-    b, e = f
-    off = img.va_to_off(b)
+def func_insns(img, b, e):
+    """Use the bounds already found in .pdata and never continue into another section."""
+    off, end = img.file_range(b)
+    if off + (e - b) > end:
+        raise ValueError(f"function at 0x{b:08x} exceeds available file data")
     code = img.data[off:off + (e - b)]
     out = []
     for i in range(0, len(code) - 3, 4):
         out.extend(img.cs.disasm(code[i:i + 4], b + i))
-    return f, out
+    return out
+
+
+def run(args):
+    img = Image(args.binary)
+    # Direct call sites do not depend on third-party ordinal names.
+    if args.cmd == "callers":
+        for ins in img.text_insns():
+            if ins.mnemonic == "jal" and int(ins.op_str, 0) == args.va:
+                f = img.func_of(ins.address)
+                print("0x{:08x} func={}".format(ins.address, f"0x{f[0]:08x}" if f else "?"))
+        return
+    iat = load_iat(args.binary)
+    if args.cmd == "func":
+        bounds = img.func_of(args.va)
+        if not bounds:
+            raise ValueError(f"0x{args.va:08x} is not inside a .pdata function")
+        b, e = bounds
+        insns = func_insns(img, b, e)
+        print(f"function 0x{b:08x}..0x{e:08x}")
+        for ins, note in annotate(img, iat, insns):
+            print(f"  0x{ins.address:08x}  {note}")
+    elif args.cmd == "strref":
+        for b, e, _ in img.pdata():
+            insns = func_insns(img, b, e)
+            for ins, note in annotate(img, iat, insns):
+                if note.startswith("str ") and args.substring.lower() in note.split(" ", 2)[2].lower():
+                    print(f"0x{ins.address:08x} func=0x{b:08x}  {note}")
 
 
 def main():
-    if len(sys.argv) < 4:
-        sys.exit(__doc__)
-    img = Image(sys.argv[1])
-    iat = load_iat(sys.argv[1])
-    cmd, arg = sys.argv[2], sys.argv[3]
-    if cmd == "func":
-        (b, e), insns = func_insns(img, int(arg, 0))
-        print("function 0x%08x..0x%08x" % (b, e))
-        for ins, note in annotate(img, iat, insns):
-            print("  0x%08x  %s" % (ins.address, note))
-    elif cmd == "strref":
-        funcs = img.pdata()
-        for b, e, _ in funcs:
-            _, insns = func_insns(img, b)
-            for ins, note in annotate(img, iat, insns):
-                if note.startswith("str ") and arg.lower() in note.lower():
-                    print("0x%08x func=0x%08x  %s" % (ins.address, b, note))
-    elif cmd == "callers":
-        target = int(arg, 0)
-        for ins in img.text_insns():
-            if ins.mnemonic == "jal" and int(ins.op_str, 0) == target:
-                f = img.func_of(ins.address)
-                print("0x%08x func=%s" % (ins.address, "0x%08x" % f[0] if f else "?"))
-    else:
-        sys.exit(__doc__)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("binary")
+    commands = p.add_subparsers(dest="cmd", required=True)
+    for name in ("func", "callers"):
+        commands.add_parser(name).add_argument("va", type=number)
+    commands.add_parser("strref").add_argument("substring")
+    try:
+        run(p.parse_args())
+    except (OSError, ValueError, pefile.PEFormatError) as exc:
+        p.exit(1, f"error: {exc}\n")
 
 
 if __name__ == "__main__":

@@ -13,14 +13,15 @@ Commands:
   selftest <orig.lgu> PATTERN [...]
       Build a NEW package in memory from the matching entries of the original (fresh deflate,
       fresh random encryption headers, content string "9.1.3.TEST"), then read it back with
-      lgu.read_package and Python's zipfile (independent ZipCrypto implementation) and compare
+      lgu.parse_package and Python's zipfile (independent ZipCrypto implementation) and compare
       every file with the original. Nothing is written to disk.
 
   build <base.lgu> <out/upgrade.lgu> --content S --ctime T [--member ZIPNAME=FILE ...] [--keep ZIPNAME ...]
       Write a package that contains only the given members, in the member order of the base
       package, with the base header and per-member metadata. Encryption headers are derived
       from the content, so the same inputs give the same file. The result is re-read from
-      disk and verified; a MANIFEST.txt with all hashes is written next to it.
+      disk and verified before writing its .MANIFEST.txt. For 9.1.3, keep the
+      original firmware.hex. X01 and X02 must match the documented B-min inputs.
 
 Run with python3 -I. Uses lgu.py for the XOR tables and passwords (from a MediaNavMods checkout).
 """
@@ -32,16 +33,29 @@ import struct
 import sys
 import zipfile
 import zlib
+from pathlib import Path
 
 # python3 -I drops the script directory from sys.path; add our own tools directory explicitly.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import lgu  # noqa: E402
+import lgu
+from lgu import CONTENT_LEN, CONTENT_OFF
+from patch_blue import ORIG_SHA256
 
 LOCAL_SIG = b"PK\x03\x04"
 CENTRAL_SIG = b"PK\x01\x02"
 EOCD_SIG = b"PK\x05\x06"
-CONTENT_OFF = 0x2dc
-CONTENT_LEN = 0x28  # bytes compared by UpgradeManager (19 UTF-16 chars + NUL)
+
+# Member identities from docs/packages-x01-x02.md. The rollback deliberately
+# restores the old version file even though its package version is higher.
+FIRMWARE = "upgrade/firmware.hex"
+BLUE = "upgrade/Storage Card/System/Blue.exe"
+VERSION = "upgrade/Storage Card/System/Version_Info.txt"
+FIRMWARE_SHA256 = "aedc5e71b9e6e156f92fa6b1939f8f402eb609a1201e229457bbfe4d943a0940"
+B_MIN = {
+    "9.1.3.X01": ("2f294959ce4b7360fcf5828b646c81b4d9d6642da3381c14b07936cce68f1ac2", b"9.1.3.X01"),
+    "9.1.3.X02": (ORIG_SHA256, b"9.1.3"),
+}
+
 
 def _crc_byte(crc, b):
     # one step of the reflected CRC-32 used by ZipCrypto (no pre/post inversion)
@@ -98,15 +112,21 @@ EOCD_FMT = "<4sHHHHIIH"          # 22 bytes
 def parse_zip(payload):
     """Return (entries, eocd) with every raw field, in central-directory order."""
     eocd_off = payload.rfind(EOCD_SIG)
-    sig, disk, cd_disk, n_disk, n_total, cd_size, cd_off, clen = struct.unpack_from(EOCD_FMT, payload, eocd_off)
+    if eocd_off < 0 or eocd_off + 22 > len(payload):
+        raise ValueError("missing or truncated ZIP end record")
+    _, disk, cd_disk, n_disk, n_total, cd_size, cd_off, clen = struct.unpack_from(EOCD_FMT, payload, eocd_off)
+    if disk or cd_disk or n_disk != n_total:
+        raise ValueError("multi-disk ZIP archives are not supported")
+    if cd_off + cd_size != eocd_off or eocd_off + 22 + clen != len(payload):
+        raise ValueError("inconsistent ZIP directory or comment length")
     eocd = {"disk": disk, "cd_disk": cd_disk, "n_disk": n_disk, "n_total": n_total,
             "comment": payload[eocd_off + 22:eocd_off + 22 + clen]}
     entries = []
     pos = cd_off
     for _ in range(n_total):
         f = struct.unpack_from(CENTRAL_FMT, payload, pos)
-        if f[0] != CENTRAL_SIG:
-            raise ValueError("bad central header at %d" % pos)
+        if f[0] != CENTRAL_SIG or f[13] != 0:
+            raise ValueError(f"bad central header at {pos}")
         nlen, xlen, clen2 = f[10], f[11], f[12]
         name = payload[pos + 46:pos + 46 + nlen]
         cextra = payload[pos + 46 + nlen:pos + 46 + nlen + xlen]
@@ -116,16 +136,26 @@ def parse_zip(payload):
              "offset": f[16], "name": name, "cextra": cextra, "ccomment": ccomment}
         lf = struct.unpack_from(LOCAL_FMT, payload, e["offset"])
         if lf[0] != LOCAL_SIG:
-            raise ValueError("bad local header for %r" % name)
+            raise ValueError(f"bad local header for {name!r}")
         lnlen, lxlen = lf[9], lf[10]
         e["local"] = {"need": lf[1], "flags": lf[2], "method": lf[3], "time": lf[4], "date": lf[5],
                       "crc": lf[6], "csize": lf[7], "usize": lf[8],
                       "name": payload[e["offset"] + 30:e["offset"] + 30 + lnlen],
                       "extra": payload[e["offset"] + 30 + lnlen:e["offset"] + 30 + lnlen + lxlen]}
         dstart = e["offset"] + 30 + lnlen + lxlen
+        if dstart + e["csize"] > cd_off:
+            raise ValueError(f"ZIP data extends past the local entries for {name!r}")
+        if e["flags"] & 0x08:
+            raise ValueError("data descriptors are not supported")
+        if any(e[key] != e["local"][key] for key in ("name", "flags", "method", "crc", "csize", "usize")):
+            raise ValueError(f"ZIP local and central headers disagree for {name!r}")
+        e["filename"] = name.decode("utf-8" if e["flags"] & 0x800 else "cp437")
         e["data"] = payload[dstart:dstart + e["csize"]]
         entries.append(e)
         pos += 46 + nlen + xlen + clen2
+    if pos != eocd_off:
+        raise ValueError("ZIP entry count does not match directory size")
+    lgu.check_names(e["filename"] for e in entries)
     return entries, eocd
 
 
@@ -162,6 +192,8 @@ def write_zip(entries, eocd=None):
 def new_entry(template, plain, password, rnd=os.urandom):
     """Build an encrypted, deflated (or stored, like the template) entry that keeps the template's
     name, timestamps, attributes and extra fields, with new content `plain`."""
+    if not template["flags"] & 1:
+        raise ValueError(f"expected an encrypted ZIP template for {template['name']!r}")
     crc = zlib.crc32(plain) & 0xffffffff
     if template["method"] == 8:
         co = zlib.compressobj(9, zlib.DEFLATED, -15)
@@ -169,7 +201,7 @@ def new_entry(template, plain, password, rnd=os.urandom):
     elif template["method"] == 0:
         comp = plain
     else:
-        raise ValueError("unsupported method %d" % template["method"])
+        raise ValueError(f"unsupported method {template['method']}")
     if template["flags"] & 0x8:
         raise ValueError("data descriptors are not supported")
     # 12-byte encryption header; last byte = high byte of the CRC (no data descriptor)
@@ -191,108 +223,187 @@ def wrap(zipbytes, header, magic, content=None, ctime=None):
     struct.pack_into("<I", h, 0x18, zlib.crc32(body) & 0xffffffff)  # CRC after XOR, as in LG packages
     if content is not None:
         raw = content.encode("utf-16le")
-        if len(raw) + 2 > CONTENT_LEN or not content.isascii():
-            raise ValueError("content string too long or not ASCII: %r" % content)
+        if (len(raw) + 2 > CONTENT_LEN or not content.isascii() or not content.isprintable()
+                or not content.strip()):
+            raise ValueError(f"expected 1..19 printable ASCII characters for content, got {content!r}")
         h[CONTENT_OFF:CONTENT_OFF + CONTENT_LEN] = raw + b"\x00" * (CONTENT_LEN - len(raw))
     if ctime is not None:
+        if not 0 <= ctime <= 0xffffffff:
+            raise ValueError("ctime must fit an unsigned 32-bit field")
         struct.pack_into("<I", h, 0x3f4, ctime)
     return bytes(h) + body
 
 
 # ---------------------------------------------------------------- commands
 
+def select_entries(entries, patterns):
+    """Every requested check must run, including when just one pattern was mistyped."""
+    picked = []
+    missing = set(patterns)
+    for e in entries:
+        if e["filename"].endswith(("/", "\\")):
+            continue
+        matches = [p for p in patterns if p in e["filename"]]
+        if matches:
+            missing.difference_update(matches)
+            picked.append(e)
+    if missing or not picked:
+        raise ValueError(f"no matching ZIP files for {sorted(missing)!r}")
+    return picked
+
+
+def verify_header(base, back, info, content, ctime):
+    """Length and CRC have been checked by lgu. Check the rest, including reserved bytes."""
+    unchanged = ((0, 0x0c), (0x10, 0x18), (0x1c, CONTENT_OFF),
+                 (CONTENT_OFF + CONTENT_LEN, 0x3f4), (0x3f8, 1024))
+    if (info["content"] != content or info["ctime"] != ctime
+            or any(base[a:b] != back[a:b] for a, b in unchanged)):
+        raise ValueError("package header verification failed")
+
+
 def cmd_roundtrip(a):
     data, payload, info, pwd = lgu.read_package(a.lgu)
     entries, eocd = parse_zip(payload)
     rebuilt = write_zip(entries, eocd)
-    print("entries: %d" % len(entries))
-    print("zip rebuild identical: %s" % (rebuilt == payload))
+    print(f"entries: {len(entries)}")
+    print(f"zip rebuild identical: {rebuilt == payload}")
     full = wrap(rebuilt, data[:1024], info["magic"])
-    print("package rebuild sha256: %s" % hashlib.sha256(full).hexdigest())
-    print("original package sha256: %s" % info["sha256"])
-    print("package rebuild identical: %s" % (full == data))
+    print(f"package rebuild sha256: {hashlib.sha256(full).hexdigest()}")
+    print(f"original package sha256: {info['sha256']}")
+    print(f"package rebuild identical: {full == data}")
     ok = rebuilt == payload and full == data
     if a.crypto:
-        z = zipfile.ZipFile(io.BytesIO(payload))
-        n = 0
-        checkbytes = {"crc": 0, "time": 0}
-        for e in entries:
-            name = e["name"].decode("cp437")
-            if not any(p in name for p in a.crypto):
-                continue
-            plain = ZipCrypto(pwd).decrypt(e["data"])
-            hdr, comp = plain[:12], plain[12:]
-            if hdr[11] == e["crc"] >> 24:
-                checkbytes["crc"] += 1
-            if hdr[11] == e["time"] >> 8:
-                checkbytes["time"] += 1
-            content = zlib.decompress(comp, -15) if e["method"] == 8 else comp
-            good = (zlib.crc32(content) & 0xffffffff) == e["crc"] and content == z.read(name, pwd=pwd)
-            again = ZipCrypto(pwd).encrypt(plain)
-            good = good and again == e["data"]
-            if not good:
-                print("MISMATCH %s" % name)
-                ok = False
-            n += 1
-        print("crypto round-trip: %d entries checked, check byte = CRC high byte in %d, = time high byte in %d"
-              % (n, checkbytes["crc"], checkbytes["time"]))
-    print("RESULT: %s" % ("OK" if ok else "FAILED"))
+        with zipfile.ZipFile(io.BytesIO(payload)) as z:
+            ok = check_members(z, select_entries(entries, a.crypto), pwd) and ok
+    print("RESULT:", "OK" if ok else "FAILED")
     return 0 if ok else 1
+
+
+def check_members(z, entries, pwd):
+    """Check the selected entries against the standard ZIP reader."""
+    ok = True
+    n = 0
+    checkbytes = {"crc": 0, "time": 0}
+    for e in entries:
+        name = e["filename"]
+        if not e["flags"] & 1 or len(e["data"]) < 12:
+            raise ValueError(f"expected an encrypted ZIP entry for {name!r}")
+        plain = ZipCrypto(pwd).decrypt(e["data"])
+        hdr, comp = plain[:12], plain[12:]
+        if hdr[11] == e["crc"] >> 24:
+            checkbytes["crc"] += 1
+        if hdr[11] == e["time"] >> 8:
+            checkbytes["time"] += 1
+        content = zlib.decompress(comp, -15) if e["method"] == 8 else comp
+        good = (zlib.crc32(content) & 0xffffffff) == e["crc"] and content == z.read(name, pwd=pwd)
+        again = ZipCrypto(pwd).encrypt(plain)
+        good = good and again == e["data"]
+        if not good:
+            print(f"MISMATCH {name}")
+            ok = False
+        n += 1
+    print(f"crypto round-trip: {n} entries checked, check byte = CRC high byte in {checkbytes['crc']}, "
+          f"= time high byte in {checkbytes['time']}")
+    return ok
 
 
 def cmd_selftest(a):
     data, payload, info, pwd = lgu.read_package(a.lgu)
     entries, _ = parse_zip(payload)
-    z = zipfile.ZipFile(io.BytesIO(payload))
-    picked = [e for e in entries if any(p in e["name"].decode("cp437") for p in a.patterns)]
-    built = []
-    for e in picked:
-        plain = z.read(e["name"].decode("cp437"), pwd=pwd)
-        built.append(new_entry(e, plain, pwd))
-    pkg = wrap(write_zip(built), data[:1024], info["magic"], content="9.1.3.TEST", ctime=0)
-    # read back through the normal reader, from a memory copy
-    tmp = io.BytesIO(pkg)
-    hdr = pkg[:1024]
-    body = lgu.xor_payload(pkg[1024:], lgu.load_xor(lgu.XOR_NAMES[info["magic"]]))
-    ok = struct.unpack_from("<I", hdr, 0x0c)[0] == len(pkg)
-    ok = ok and struct.unpack_from("<I", hdr, 0x18)[0] == zlib.crc32(pkg[1024:]) & 0xffffffff
-    ok = ok and lgu.utf16z(hdr, CONTENT_OFF) == "9.1.3.TEST" and lgu.utf16z(hdr, 0x2a0) == info["label"]
-    ok = ok and hdr[:0x0c] == data[:0x0c] and hdr[0x1c:CONTENT_OFF] == data[0x1c:CONTENT_OFF]
-    rz = zipfile.ZipFile(io.BytesIO(body))
-    names = [i.filename for i in rz.infolist()]
-    ok = ok and names == [e["name"].decode("cp437") for e in picked]
-    for e in picked:
-        name = e["name"].decode("cp437")
-        if rz.read(name, pwd=pwd) != z.read(name, pwd=pwd):
-            print("MISMATCH %s" % name)
-            ok = False
-    del tmp
-    print("selftest: %d entries, package %d bytes, header and contents %s"
-          % (len(picked), len(pkg), "OK" if ok else "FAILED"))
+    picked = select_entries(entries, a.patterns)
+    with zipfile.ZipFile(io.BytesIO(payload)) as z:
+        built = [new_entry(e, z.read(e["filename"], pwd=pwd), pwd) for e in picked]
+        pkg = wrap(write_zip(built), data[:1024], info["magic"], content="9.1.3.TEST", ctime=0)
+        back, body, binfo, _ = lgu.parse_package(pkg)
+        verify_header(data, back, binfo, "9.1.3.TEST", 0)
+        with zipfile.ZipFile(io.BytesIO(body)) as rz:
+            ok = rz.namelist() == [e["filename"] for e in picked]
+            for name in rz.namelist():
+                if rz.read(name, pwd=pwd) != z.read(name, pwd=pwd):
+                    print(f"MISMATCH {name}")
+                    ok = False
+    print(f"selftest: {len(picked)} entries, package {len(pkg)} bytes, header and contents",
+          "OK" if ok else "FAILED")
     return 0 if ok else 1
 
 
-def cmd_build(a):
-    data, payload, info, pwd = lgu.read_package(a.base)
-    if os.path.exists(a.out) or os.path.exists(a.out + ".MANIFEST.txt"):
-        sys.exit("refusing: %s exists" % a.out)
-    if os.path.basename(a.out) != "upgrade.lgu":
-        sys.exit("output file must be named upgrade.lgu (the updater only looks for \\MD\\upgrade.lgu)")
-    entries, _ = parse_zip(payload)
-    z = zipfile.ZipFile(io.BytesIO(payload))
-    want = {}
+def build_inputs(a, entries, payload, pwd):
+    """Resolve each selection once. A --keep must never silently replace a --member."""
+    sources = {}
     for spec in a.member:
-        name, path = spec.split("=", 1)
-        want[name] = open(path, "rb").read()
+        name, sep, path = spec.partition("=")
+        if not sep or not name or not path:
+            raise ValueError(f"expected --member ZIPNAME=LOCALFILE, got {spec!r}")
+        if name in sources:
+            raise ValueError(f"duplicate selection: {name!r}")
+        sources[name] = Path(path)
     for name in a.keep:
-        want[name] = z.read(name, pwd=pwd)
-    by_name = {e["name"].decode("cp437"): e for e in entries}
-    missing = [n for n in want if n not in by_name]
+        if name in sources:
+            raise ValueError(f"duplicate selection: {name!r}")
+        sources[name] = None
+    if not sources:
+        raise ValueError("select at least one file with --keep or --member")
+    files = {e["filename"] for e in entries if not e["filename"].endswith(("/", "\\"))}
+    missing = sources.keys() - files
     if missing:
-        sys.exit("not in base package (no template): %r" % missing)
+        raise ValueError(f"no file template in base package for {sorted(missing)!r}")
+    with zipfile.ZipFile(io.BytesIO(payload)) as z:
+        return {name: z.read(name, pwd=pwd) if path is None else path.read_bytes()
+                for name, path in sources.items()}
+
+
+def check_913(info, content, keep, want):
+    """Guard the unconditional MICOM path and the two documented B-min builds."""
+    if not any(v == "9.1.3" or v.startswith("9.1.3.") for v in (info["content"], content)):
+        return
+    if (info["magic"], info["header_u32_0x04"], info["header_u32_0x08"],
+            info["label"], info["content"]) != ("ULC2", 7, 1024, "*MEDIA-NAV2*", "9.1.3"):
+        raise ValueError("expected a 9.1.3 ULC2 base header")
+    if FIRMWARE not in keep or hashlib.sha256(want[FIRMWARE]).hexdigest() != FIRMWARE_SHA256:
+        raise ValueError(f"9.1.3 requires --keep {FIRMWARE} with the documented original hash")
+    if content in B_MIN:
+        blue_hash, version = B_MIN[content]
+        if set(want) != {FIRMWARE, BLUE, VERSION}:
+            raise ValueError(f"{content} requires exactly firmware.hex, Blue.exe and Version_Info.txt")
+        if hashlib.sha256(want[BLUE]).hexdigest() != blue_hash or want[VERSION] != version:
+            raise ValueError(f"Blue.exe or Version_Info.txt does not match {content}")
+
+
+def verify_build(a, data, pkg, expect):
+    """Read back disk bytes, header, member order and contents before reporting success."""
+    back, payload, info, pwd = lgu.read_package(a.out)
+    if back != pkg:
+        raise ValueError(f"package differs after writing {a.out}")
+    verify_header(data, back, info, a.content, a.ctime)
+    lines = [f"package  {info['sha256']}  {len(back)} bytes  {a.out}",
+             f"content  {a.content}  (header 0x2dc)",
+             f"ctime    {a.ctime}"]
+    with zipfile.ZipFile(io.BytesIO(payload)) as z:
+        if z.namelist() != [n for n, _ in expect]:
+            raise ValueError("package member names or order differ")
+        for name, plain in expect:
+            got = z.read(name, pwd=pwd)
+            if got != plain:
+                raise ValueError(f"package member differs: {name!r}")
+            lines.append(f"member   {hashlib.sha256(got).hexdigest()}  {len(got):9d}  {name}")
+    lines.append("verify   OK")
+    return "\n".join(lines)
+
+
+def cmd_build(a):
+    if os.path.basename(a.out) != "upgrade.lgu":
+        raise ValueError(r"output file must be named upgrade.lgu (the updater only looks for \MD\upgrade.lgu)")
+    manifest = a.out + ".MANIFEST.txt"
+    for path in (a.out, manifest):
+        if os.path.lexists(path):
+            raise ValueError(f"refusing: {path} exists")
+    data, payload, info, pwd = lgu.read_package(a.base)
+    entries, _ = parse_zip(payload)
+    want = build_inputs(a, entries, payload, pwd)
+    check_913(info, a.content, a.keep, want)
     built, expect = [], []
     for e in entries:  # keep the member order of the original package
-        name = e["name"].decode("cp437")
+        name = e["filename"]
         if name in want:
             plain = want[name]
             # deterministic encryption header, so that a rebuild gives the same file
@@ -300,27 +411,16 @@ def cmd_build(a):
             built.append(new_entry(e, plain, pwd, rnd=lambda n, s=seed: s[:n]))
             expect.append((name, plain))
     pkg = wrap(write_zip(built), data[:1024], info["magic"], content=a.content, ctime=a.ctime)
-    with open(a.out, "xb") as f:
+    # Exclusive creation protects existing outputs. A failed check or manifest
+    # write removes our package so that a partial build cannot be mistaken for a good one.
+    with lgu.new_output(a.out, binary=True) as f:
         f.write(pkg)
-    # verify from disk with the normal reader and Python's zipfile
-    back, bpayload, binfo, _ = lgu.read_package(a.out)
-    ok = back == pkg and binfo["length_matches"] and binfo["crc_matches"]
-    ok = ok and binfo["content"] == a.content and binfo["label"] == info["label"]
-    ok = ok and back[0x1c:CONTENT_OFF] == data[0x1c:CONTENT_OFF] and back[:0x0c] == data[:0x0c]
-    rz = zipfile.ZipFile(io.BytesIO(bpayload))
-    ok = ok and [i.filename for i in rz.infolist()] == [n for n, _ in expect]
-    lines = ["package  %s  %d bytes  %s" % (binfo["sha256"], len(back), a.out),
-             "content  %s  (header 0x2dc)" % a.content,
-             "ctime    %d" % a.ctime]
-    for name, plain in expect:
-        got = rz.read(name, pwd=pwd)
-        ok = ok and got == plain
-        lines.append("member   %s  %9d  %s" % (hashlib.sha256(got).hexdigest(), len(got), name))
-    lines.append("verify   %s" % ("OK" if ok else "FAILED"))
-    with open(a.out + ".MANIFEST.txt", "x") as f:
-        f.write("\n".join(lines) + "\n")
-    print("\n".join(lines))
-    return 0 if ok else 1
+        f.close()
+        report = verify_build(a, data, pkg, expect)
+        with lgu.new_output(manifest) as output:
+            output.write(report + "\n")
+    print(report)
+    return 0
 
 
 def main():
@@ -336,14 +436,17 @@ def main():
     s.set_defaults(fn=cmd_build)
     s = sub.add_parser("roundtrip")
     s.add_argument("lgu")
-    s.add_argument("--crypto", nargs="*", default=[])
+    s.add_argument("--crypto", nargs="+", default=[], help="one or more required filename patterns")
     s.set_defaults(fn=cmd_roundtrip)
     s = sub.add_parser("selftest")
     s.add_argument("lgu")
     s.add_argument("patterns", nargs="+")
     s.set_defaults(fn=cmd_selftest)
     a = p.parse_args()
-    sys.exit(a.fn(a))
+    try:
+        sys.exit(a.fn(a))
+    except (OSError, ValueError, RuntimeError, struct.error, zipfile.BadZipFile, zlib.error) as exc:
+        p.exit(1, f"error: {exc}\n")
 
 
 if __name__ == "__main__":

@@ -32,7 +32,8 @@ The structure matches what the MediaNav-to-Evolution-Upgrade project (MAXmade) d
   holding NK.bin and System) nor the navigation partition.
 - Extraction 0x1abd4 unzips to `\Storage Card3\upgrade\`. Only after "File Extract Successfully"
   it creates the zero-byte marker `\Storage Card3\upgrade\filecopy_success.bin` (0x1b024/0x1b034).
-  ZIP member CRCs are checked by the inflate code (zlib strings "incorrect data check" etc.).
+  The zlib strings include "incorrect data check". Whether the updater checks each ZIP
+  member CRC and handles a failure remains unconfirmed.
 
 ### 1.3 Firmware stage before the reboot, function 0x187dc (verified)
 Order: close Blue and NAVI, then
@@ -46,9 +47,9 @@ MicomManager 9.1.3: command c7 with marker 0x1234 selects `\Storage Card3\upgrad
 (0x276bc) and calls 0x26764. That function loads the HEX (0x21068) and sends command 5 to the
 MICOM whether the load succeeded or not (0x26844..0x26860); there is no version comparison on
 the CE side. Same pattern as in 7.0.5.MD, where MAX traced that a missing HEX leads to a frame of
-1024 zero bytes. **Therefore every package must contain the original firmware.hex.** With it,
-each installation reflashes the MICOM with the identical image, exactly like the official 9.1.3
-update does. Whether the MCU itself skips an identical image is unknown.
+1024 zero bytes. **Therefore every 9.1.3 package must contain the original firmware.hex.**
+The CE updater requests a MICOM update on each installation. Whether the MCU itself skips an
+identical image is unknown.
 
 ### 1.4 Post-reboot stage, PostProcessUpgrade 0x162d8 (verified)
 Called at start-up (0x13cc0 in 0x13be4) **before** MicomManager is launched (0x13e58), so Blue.exe
@@ -73,14 +74,14 @@ is not running while it is replaced (inferred: Blue is started later by the syst
 | Interruption point | Result | Label |
 |---|---|---|
 | During download/extraction | no marker; next boot deletes staging; nothing changed | verified |
-| During MICOM flash | same risk as the official 9.1.3 update; MCU recovery behaviour unknown | open |
+| During MICOM flash | MCU recovery behaviour and effect of interruption unknown | open |
 | During Storage Card2 backup/format/restore | settings (e.g. pairings, presets) may be reset; system files untouched | verified (control flow) |
 | During copy of Blue.exe | Blue.exe may be incomplete -> Bluetooth broken; marker still staged, so the next boot repeats the move with the still-present source | inferred |
 | After Blue.exe, before Version_Info.txt | new Blue.exe, old version string; package is offered again | inferred |
 
 Copy order follows the FAT directory order of the staging folder, which is very likely the
 extraction order = ZIP member order (inferred, not measured). Our builder writes Blue.exe before
-Version_Info.txt, and the marker is created after extraction, so it is enumerated last.
+Version_Info.txt. Creation of the marker after extraction does not guarantee its enumeration order.
 
 ## 2. USB recovery
 - UpgradeManager.exe, MicomManager.exe, NK.bin and the boot loader are not touched by our
@@ -100,8 +101,8 @@ Rollback package: `upgrade/Storage Card/System/Blue.exe` (original), `.../Versio
 - After installation Blue.exe and Version_Info.txt are copies of the original files, i.e.
   byte-identical **if CopyFileW succeeds** (not checked by the updater). The unit then reports
   "9.1.3" again.
-- Not reverted, same as after any official update: Storage Card2 backup/format/restore, MICOM
-  reflash with the same image, marker file in the root, OLD_UpgradeManager.exe deleted.
+- X02 cannot reverse the Storage Card2 cycle, MICOM update request, marker creation or
+  deletion of OLD_UpgradeManager.exe.
 - Precondition: the original files in the package must be identical to those on the unit.
   They come from the third-party gps-carminat.com download; identity with the unit's files can
   only be assumed if the unit runs exactly this 9.1.3 build. **Open.**
@@ -139,10 +140,10 @@ the owner's.
   the pool size 25 (0x19) is used separately and is unchanged.
 - Underrun behaviour (from phase 2): when the pending count reaches 0 the callback pauses
   waveOut and clears flag 0x338; playback restarts when the threshold is reached again. A lower
-  threshold therefore cannot block playback; the worst case is audible dropouts (re-buffering)
-  when Bluetooth data arrives unevenly. This is inferred from the code, not measured.
+  threshold may cause audible dropouts (re-buffering) when Bluetooth data arrives unevenly.
+  Runtime behaviour and other effects have not been tested.
 - Start reserve (PCM model): 11 -> 1.17-1.28 s, 5 -> 0.53-0.58 s, 3 -> 0.32-0.35 s.
-- Every installation includes a MICOM reflash and a Storage Card2 cycle, so the number of
+- Every installation requests a MICOM update and includes a Storage Card2 cycle, so the number of
   installations should be kept small. Recommendation: **one package with 5**; build 3 only if 5
   is stable and still too slow.
 
