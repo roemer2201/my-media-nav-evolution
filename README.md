@@ -12,6 +12,18 @@ Neither package has been tested on the unit. X02 can only restore the two system
 updater copies them successfully. Both packages request a MICOM update and may affect settings.
 Every step that touches the unit needs explicit approval.
 
+## Virtual radio and firmware lab
+
+Run `make -C lab demo` on a Linux desktop to build and start the C radio example.
+Use `make -C lab smoke` without a display. The first run creates a local virtual
+environment and downloads the lab dependencies. No firmware is needed for either.
+
+The [lab guide](docs/lab.md) also explains how to open the interactive bench with
+a local 9.1.3 image. It executes early Windows CE startup up to the OEMInit log
+marker and compares actual WinPlay routines in Blue.exe with simulated audio.
+The C demo runs in a separate MIPS process emulator. The LG desktop, radio
+hardware, Bluetooth stack and updater are outside the current model.
+
 ## Documentation
 - [docs/plan.md](docs/plan.md) - phases, decisions, way back to the original software, open points
 - [docs/analysis-913-phase2.md](docs/analysis-913-phase2.md) - analysis of the 9.1.3 package:
@@ -22,7 +34,8 @@ Every step that touches the unit needs explicit approval.
   inputs, hashes, verification, test protocol draft
 
 ## Tools (`tools/`)
-All tools run offline and leave their inputs unchanged. They never run firmware code.
+The tools in `tools/` run offline and leave their inputs unchanged. They never run firmware code.
+The separate `lab/` does execute selected MIPS code in emulation.
 Extraction, patching and building create new files. Keep those outputs outside the repository.
 
 | Tool | Purpose |

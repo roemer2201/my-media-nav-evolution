@@ -47,4 +47,11 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Does the Dacia Media Nav Evolution Toolbox offer any system update for v1 ("9.4" forum mention)?
 - Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
 - MCU response when the CE updater requests another flash of the same firmware.hex.
-- COREDLL ordinal names are taken from the 7.0.5.MD export table, not yet verified against 9.1.3.
+- How does the CE kernel service the mapped write after OEMInit on this board?
+  See the [startup trace and remaining hardware work](lab.md#what-the-kernel-test-covers).
+
+## Lab update (2026-12-27)
+
+The lab reads COREDLL exports from the documented 9.1.3 NK.bin and checks the
+ordinals it uses. The [lab guide](lab.md) explains how to use this verified
+map with `tools/pe_imports.py`. Phase 5 remains open.
