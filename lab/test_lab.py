@@ -16,8 +16,8 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
 
 import blue
 from main import Bench, boot, firmware_files
-from build import compile_app
-from display import Display, pg, show
+from build import GUI_API, compile_app
+from display import Display, STOCK_FONT, WINDOW, pg, show
 from guest import Guest
 from kernel import Kernel, KSEG0
 
@@ -39,6 +39,23 @@ class KernelTests(unittest.TestCase):
             result = kernel.trace(64)
         self.assertIn("limit", result["stop"])
         self.assertFalse(result["os_booted"])
+
+    def test_uart_and_oem_milestone(self):
+        text = b"boot\n-OEMInit\r\n"
+        code = struct.pack("<11I",
+                           0x3c08b010, 0x35082000,  # t0 = uncached UART2
+                           0x3c098000, 0x3529002c,  # t1 = text after the code
+                           0x912a0000,              # loop: lbu t2, 0(t1)
+                           0x11400003, 0x25290001,  # beqz t2, done / addiu t1, 1
+                           0x1000fffc, 0xad0a0004,  # b loop / sw t2, 4(t0)
+                           0x1000ffff, 0)           # done: spin
+        blob = image((code + text).ljust(64, b"\0"))
+        with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()):
+            result = Kernel(blob).trace(1000)
+            explored = Kernel(blob).trace(1000, explore=True)
+        self.assertEqual((result["stop"], result["uart"]), ("OEMInit complete", text.decode()))
+        self.assertFalse(result["os_booted"])
+        self.assertIn("limit", explored["stop"])
 
     def test_invalid_images(self):
         blob = image(bytes(16))
@@ -80,10 +97,108 @@ class AppTests(unittest.TestCase):
         self.assertEqual(demo.status, 0)
 
     def test_desktop_loop(self):
+        demo = Display(self.app)
         pg.display.init()
         pg.event.post(pg.event.Event(pg.MOUSEBUTTONUP, pos=(714, 22), button=1))
         pg.event.post(pg.event.Event(pg.QUIT))
-        show(Display(self.app))
+        show(demo)
+        self.assertFalse(demo.waiting)
+        self.assertEqual(demo.status, 0)
+
+    def test_release_outside_window_is_ignored(self):
+        demo = Display(self.app)
+        pg.display.init()
+        for pos in ((-1, 150), (800, 150), (710, -1), (710, 480), (711, 145)):
+            pg.event.post(pg.event.Event(pg.MOUSEBUTTONUP, pos=pos, button=1))
+        pg.event.post(pg.event.Event(pg.QUIT))
+        show(demo)
+        self.assertTrue(demo.waiting)
+        self.assertEqual(demo.labels[4], "98.5")  # Only the last release counts.
+
+    def test_release_outside_bench_is_ignored(self):
+        # The host tabs extend below the guest display. Exercise the larger
+        # window and require that no out-of-range event reaches Bench.tap.
+        kernel = {"records": 1, "named_exports": 0, "uart": "", "stop": "OEMInit complete"}
+        with patch("bench.players", return_value={}):
+            bench = Bench(self.app, kernel, b"")
+        pg.display.init()
+        for pos in ((-1, 500), (800, 500), (700, -1), (700, 544),
+                    (750, 500), (711, 145)):
+            pg.event.post(pg.event.Event(pg.MOUSEBUTTONUP, pos=pos, button=1))
+        pg.event.post(pg.event.Event(pg.QUIT))
+        with patch.object(bench, "tap", wraps=bench.tap) as tap:
+            show(bench)
+            self.assertEqual([call.args for call in tap.call_args_list], [(750, 500), (711, 145)])
+        self.assertEqual(bench.page, 2)
+        self.assertEqual(bench.demo.labels[4], "98.5")
+
+    @staticmethod
+    def gdi_call(demo, name, *args):
+        names = {name: key for key, name in GUI_API.items()}
+        with patch.object(demo, "arg", (*args, 0, 0, 0, 0).__getitem__):
+            return demo.api("coredll.dll", names[name])
+
+    def test_wrong_gdi_handles_are_reported(self):
+        demo = Display(self.app)
+        dc = self.gdi_call(demo, "GetDC", WINDOW)
+        brush, font = demo.handle((0, 0, 0)), demo.handle(pg.font.Font(None, 20))
+        for name, args, message in (("SelectObject", (dc, brush), "expected a font handle"),
+                                    ("SelectObject", (dc, 999), "expected a font handle"),
+                                    ("FillRect", (dc, 0, font), "expected a solid brush handle"),
+                                    ("FillRect", (dc, 0, 0), "expected a solid brush handle"),
+                                    ("DeleteObject", (999,), "unknown handle"),
+                                    ("DeleteObject", (dc,), "unknown handle"),
+                                    ("DeleteObject", (STOCK_FONT,), "cannot delete the stock font")):
+            with self.subTest(name=name, args=args), self.assertRaisesRegex(ValueError, message):
+                self.gdi_call(demo, name, *args)
+        old = self.gdi_call(demo, "SelectObject", dc, font)
+        with self.assertRaisesRegex(ValueError, "cannot delete selected font"):
+            self.gdi_call(demo, "DeleteObject", font)
+        self.assertEqual(demo.current, font)
+        self.gdi_call(demo, "SelectObject", dc, old)
+        self.gdi_call(demo, "DeleteObject", font)
+        self.gdi_call(demo, "DeleteObject", brush)
+        self.gdi_call(demo, "ReleaseDC", WINDOW, dc)
+        self.assertEqual(len(demo.objects), 1)
+
+    def test_stale_object_handles_do_not_alias(self):
+        demo = Display(self.app)
+        original = self.gdi_call(demo, "CreateSolidBrush", 0x112233)
+        self.gdi_call(demo, "DeleteObject", original)
+        replacement = self.gdi_call(demo, "CreateSolidBrush", 0x445566)
+        self.assertNotEqual(original, replacement)
+        with self.assertRaisesRegex(ValueError, "unknown handle"):
+            self.gdi_call(demo, "DeleteObject", original)
+        self.assertIn(replacement, demo.objects)
+
+    def test_display_context_handle_validation(self):
+        demo = Display(self.app)
+        with self.assertRaisesRegex(ValueError, "window or desktop handle"):
+            self.gdi_call(demo, "GetDC", 999)
+        first = self.gdi_call(demo, "GetDC", WINDOW)
+        self.assertNotIn(first, demo.objects)
+        # Match nested acquisitions to the window used to acquire them.
+        self.assertEqual(self.gdi_call(demo, "GetDC", 0), first)
+        self.gdi_call(demo, "ReleaseDC", WINDOW, first)
+        with self.assertRaisesRegex(ValueError, "no acquisition"):
+            self.gdi_call(demo, "ReleaseDC", WINDOW, first)
+        self.gdi_call(demo, "SetTextColor", first, 0x112233)
+        self.gdi_call(demo, "ReleaseDC", 0, first)
+        second = self.gdi_call(demo, "GetDC", WINDOW)
+        self.assertNotEqual(first, second)
+        for name, args in (("SelectObject", (first, STOCK_FONT)),
+                           ("FillRect", (first, 0, 0)),
+                           ("DrawTextW", (first, 0, 0xffffffff, 0, 0x25)),
+                           ("SetTextColor", (first, 0x334455)),
+                           ("SetBkMode", (first, 1)),
+                           ("ReleaseDC", (WINDOW, first)),
+                           ("SetTextColor", (STOCK_FONT, 1))):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "acquired display context"):
+                self.gdi_call(demo, name, *args)
+        self.assertEqual(self.gdi_call(demo, "SetTextColor", second, 0x123456), 0)
+        self.gdi_call(demo, "ReleaseDC", WINDOW, second)
+        with self.assertRaisesRegex(ValueError, "acquired display context"):
+            self.gdi_call(demo, "SetTextColor", second, 0)
 
     def test_reject_wrong_pe(self):
         for offset, value in ((0x84, 0x14c), (0x98 + 68, 3), (0x98 + 56, 0)):
@@ -124,6 +239,24 @@ class CommandTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), expected)
             result = self.cli("run", "--input", output, "-s", MEDIANAV_LAB_VERBOSE="1")
             self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_guest_stale_handle_error(self):
+        with tempfile.TemporaryDirectory() as work:
+            source = Path(work) / "stale.c"
+            source.write_text(
+                '#include "ce.h"\n'
+                'int start(void) {\n'
+                '    UINT first = CreateSolidBrush(0);\n'
+                '    DeleteObject(first);\n'
+                '    CreateSolidBrush(1);\n'
+                '    DeleteObject(first);\n'
+                '    return 0;\n'
+                '}\n'
+            )
+            result = self.cli("demo", "--input", source)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("DeleteObject got unknown handle", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
 
     def test_no_accidental_firmware_execution(self):
         for args in (("firmware",), ("boot", "--input", HERE / "test_lab.py"),

@@ -2,7 +2,7 @@
 
 Keep the lab outside the offline packaging tools. Work on local copies only.
 Do not commit firmware, third-party sources, SDKs or generated executables.
-The [device approval boundary](docs/plan.md) stays in place.
+The [device approval boundary](plan.md) stays in place.
 
 1. Check the Windows CE NK image, load its records into emulated MIPS32 LE
    memory and trace startup up to the first unsupported operation or a budget.

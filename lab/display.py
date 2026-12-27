@@ -2,7 +2,7 @@
 
 import os
 import struct
-from collections import deque
+from collections import Counter, deque
 
 os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
 import pygame as pg
@@ -11,6 +11,8 @@ from build import GUI_API
 from guest import Guest
 
 SIZE = (800, 480)
+WINDOW = 1
+STOCK_FONT = 2
 
 
 def rgb(color):
@@ -25,8 +27,11 @@ class Display(Guest):
         pg.font.init()
         self.frame = pg.Surface(SIZE)
         self.messages = deque()
-        self.objects = {1: pg.font.Font(None, 20)}
-        self.current = 1
+        self.objects = {STOCK_FONT: pg.font.Font(None, 20)}
+        self.current = STOCK_FONT
+        self.next_handle = STOCK_FONT + 1
+        self.dc = None
+        self.dc_users = Counter()
         self.ink = 0
         self.labels = deque(maxlen=512)
         self.debug = deque(maxlen=32)
@@ -53,12 +58,33 @@ class Display(Guest):
             raise ValueError("drawing outside the test display")
         return pg.Rect(left, top, right - left, bottom - top)
 
+    def allocate_handle(self):
+        """Keep retired handles invalid for the lifetime of the test process."""
+        key = self.next_handle
+        if key > 0xffffffff:
+            raise ValueError("guest handle space exhausted")
+        self.next_handle += 1
+        return key
+
     def handle(self, value):
         if len(self.objects) >= 64:
             raise ValueError("guest GDI object limit")
-        key = max(self.objects) + 1
+        key = self.allocate_handle()
         self.objects[key] = value
         return key
+
+    def require_dc(self, key):
+        """Validate the shared display context before any drawing operation."""
+        if self.dc is None or key != self.dc:
+            raise ValueError(f"expected an acquired display context handle, got {key:#x}")
+
+    def gdi(self, key, kind):
+        """Look up a guest handle and name the mistake if it has the wrong type."""
+        value = self.objects.get(key)
+        if not isinstance(value, kind):
+            wanted = "font" if kind is pg.font.Font else "solid brush"
+            raise ValueError(f"expected a {wanted} handle, got {key:#x}")
+        return value
 
     def api(self, dll, key):
         if dll != "coredll.dll" or key not in GUI_API:
@@ -76,22 +102,43 @@ class Display(Guest):
             if (self.arg(6), self.arg(7)) != SIZE:
                 raise ValueError("only a single 800 x 480 window is supported")
             self.messages.append((15, 0, 0))
-            return 1
+            return WINDOW
         if name == "GetMessageW":
             if not self.messages:
                 return None
             event, x, y = self.messages.popleft()
-            self.cpu.mem_write(a, struct.pack("<7I", 1, event, 0, x | (y << 16), 0, x, y))
+            self.cpu.mem_write(a, struct.pack("<7I", WINDOW, event, 0, x | (y << 16), 0, x, y))
             return 1
-        if name in ("RegisterClassW", "DestroyWindow", "ValidateRect", "ReleaseDC", "SetBkMode"):
+        if name in ("RegisterClassW", "DestroyWindow", "ValidateRect"):
             return 1
         if name == "GetDC":
+            if a not in (0, WINDOW):
+                raise ValueError(f"expected a lab window or desktop handle, got {a:#x}")
+            if self.dc is None:
+                self.dc = self.allocate_handle()
+            self.dc_users[a] += 1
             self.labels.clear()
+            return self.dc
+        if name == "ReleaseDC":
+            self.require_dc(b)
+            if not self.dc_users[a]:
+                raise ValueError(f"ReleaseDC got no acquisition for window {a:#x}")
+            self.dc_users[a] -= 1
+            if not self.dc_users[a]:
+                del self.dc_users[a]
+            if not self.dc_users:
+                self.dc = None
+                self.current = STOCK_FONT
+                self.ink = 0
+            return 1
+        if name in ("FillRect", "SelectObject", "SetTextColor", "SetBkMode", "DrawTextW"):
+            self.require_dc(a)
+        if name == "SetBkMode":
             return 1
         if name == "CreateSolidBrush":
             return self.handle(rgb(a))
         if name == "FillRect":
-            self.frame.fill(self.objects[c], self.region(b))
+            self.frame.fill(self.gdi(c, tuple), self.region(b))
             return 1
         if name == "CreateFontIndirectW":
             height = abs(struct.unpack("<i", self.cpu.mem_read(a, 4))[0])
@@ -101,9 +148,16 @@ class Display(Guest):
             font.set_bold(self.word(a + 16) >= 700)
             return self.handle(font)
         if name == "SelectObject":
+            self.gdi(b, pg.font.Font)  # Only fonts affect the supported drawing calls.
             old, self.current = self.current, b
             return old
-        if name == "DeleteObject" and a != self.current and a != 1:
+        if name == "DeleteObject":
+            if a not in self.objects:
+                raise ValueError(f"DeleteObject got unknown handle {a:#x}")
+            if a == STOCK_FONT:
+                raise ValueError(f"DeleteObject cannot delete the stock font {a:#x}")
+            if a == self.current:
+                raise ValueError(f"DeleteObject cannot delete selected font {a:#x}")
             del self.objects[a]
             return 1
         if name == "SetTextColor":
@@ -113,7 +167,7 @@ class Display(Guest):
             area = self.region(self.arg(3))
             text = self.string(b)
             self.labels.append(text)
-            glyphs = self.objects[self.current].render(text, True, rgb(self.ink))
+            glyphs = self.gdi(self.current, pg.font.Font).render(text, True, rgb(self.ink))
             self.frame.set_clip(area)
             self.frame.blit(glyphs, glyphs.get_rect(center=area.center))
             self.frame.set_clip(None)
@@ -140,7 +194,9 @@ def show(display):
                 event = pg.event.wait()
                 if event.type == pg.QUIT or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE):
                     return
-                if event.type == pg.MOUSEBUTTONUP and event.button == 1:
+                # SDL captures a pressed mouse, so a release can lie outside the window.
+                if (event.type == pg.MOUSEBUTTONUP and event.button == 1
+                        and display.frame.get_rect().collidepoint(event.pos)):
                     display.tap(*event.pos)
         finally:
             pg.display.quit()

@@ -1,5 +1,7 @@
 # Media Nav Evolution lab
 
+See the [lab plan](lab-plan.md) for the original scope.
+
 The lab has three independent execution contexts. The boot trace comes from
 the CE kernel, the queue display reads two live Blue.exe instances running
 selected routines, and the FM dial is an example application built from C.
@@ -26,6 +28,8 @@ On a headless machine, `make -C lab smoke` compiles the same PE, sends a tap,
 checks 98.4 to 98.5 MHz and exits. `make -C lab check` also runs the existing
 offline suite, the loader and compilation tests and the display loop using
 SDL's dummy driver. One firmware test is skipped unless explicitly enabled.
+GitHub Actions runs `check` and `smoke` without firmware on Python 3.9 and 3.12
+for pull requests and pushes to `main`.
 
 ## Open the firmware bench
 
@@ -117,6 +121,15 @@ limits each turn to 200,000 instructions and one second. The host implements
 one window, a small GDI subset, centered single-line text with substitute
 fonts, WM_PAINT and WM_LBUTTONUP. Other APIs, general message dispatch and
 real window callbacks are unsupported. Unsupported calls stop execution.
+Drawing outside 800 x 480 also stops the guest, where real GDI would clip.
+Only fonts can be selected and only solid brushes can fill. Drawing calls
+require an acquired handle from GetDC. The lab uses a shared display
+context and tracks acquisitions by window. Deleted object handles
+and fully released display context handles stay invalid throughout the run.
+Invalid handles, including attempts to delete a selected or stock font, stop
+the guest with an explicit diagnostic. Floating-point arithmetic and 64-bit
+division can require compiler helper functions that are not linked. Operations
+that need these helpers fail at build time with an undefined symbol.
 
 For another call, check its ordinal with `exports`, add the prototype to
 `ce.h`, add the binding in [build.py](../lab/build.py), implement the exact
