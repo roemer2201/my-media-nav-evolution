@@ -26,6 +26,8 @@ On a headless machine, `make -C lab smoke` compiles the same PE, sends a tap,
 checks 98.4 to 98.5 MHz and exits. `make -C lab check` also runs the existing
 offline suite, the loader and compilation tests and the display loop using
 SDL's dummy driver. One firmware test is skipped unless explicitly enabled.
+GitHub Actions runs `check` and `smoke` without firmware on Python 3.9 and 3.12
+for pull requests and pushes to `main`.
 
 ## Open the firmware bench
 
@@ -117,6 +119,10 @@ limits each turn to 200,000 instructions and one second. The host implements
 one window, a small GDI subset, centered single-line text with substitute
 fonts, WM_PAINT and WM_LBUTTONUP. Other APIs, general message dispatch and
 real window callbacks are unsupported. Unsupported calls stop execution.
+Drawing outside 800 x 480 also stops the guest, where real GDI would clip.
+Only fonts can be selected and only solid brushes can fill. Floating-point
+arithmetic and 64-bit division need compiler helper functions that are not
+linked, so they fail at build time with an undefined symbol.
 
 For another call, check its ordinal with `exports`, add the prototype to
 `ce.h`, add the binding in [build.py](../lab/build.py), implement the exact
