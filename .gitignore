@@ -1,0 +1,17 @@
+# firmware and extracted content never go into git
+.claude/
+.venv/
+build/
+*.lgu
+*.bin
+*.hex
+*.exe
+*.dll
+*.lgu.MANIFEST.txt
+*.MANIFEST.sha256
+*.lguinfo.json
+firmwares/
+extracted/
+thirdparty/
+__pycache__/
+*.pyc

@@ -1,0 +1,50 @@
+# Plan, decisions and open points
+
+## Goal
+Reduce the A2DP start buffering in Blue.exe of the Dacia Media Nav Evolution (first generation,
+software 9.1.3, WinCE 6.0, MIPS32 LE, LG), so that play/pause and track changes react faster.
+Provide a rollback package and a test protocol. On-device recovery is still unverified.
+
+## Phases
+
+| Phase | Content | Status |
+|---|---|---|
+| 2 | Read-only analysis of the 9.1.3 package, Blue.exe and UpgradeManager | done, see [analysis-913-phase2.md](analysis-913-phase2.md) |
+| 2b | Read-only analysis of format/copy/marker flow, recovery, rollback, repack round-trip | done, see [analysis-913-phase2b.md](analysis-913-phase2b.md) |
+| 3 | Offline patch tool: verify original hash and byte preimage, change exactly one byte, byte-compare result | done (BT5), see [packages-x01-x02.md](packages-x01-x02.md) |
+| 4 | Offline package builder (ULC2), patch package and rollback package, round-trip verification | done: X01 (BT5) and X02 (rollback), B-min |
+| 5 | Install on the car - ONLY after explicit approval, with an original (not third-party) package | open |
+| 6 | Documentation and test protocol | ongoing |
+
+## Decisions (2026-12-09)
+- Phase 2b replaced the initial full System folder proposal (variant B) with **B-min**.
+  X01 and X02 contain only the original firmware.hex, Blue.exe and Version_Info.txt.
+  Threshold **5** (BT5) was selected. BT3 is an option only if BT5 is stable but too slow.
+- Version scheme: monotonically increasing suffix, e.g. `9.1.3.X01` (patch, threshold 5),
+  `9.1.3.X02` (rollback), `9.1.3.X03` (patch, threshold 3). The updater compares the 40-byte
+  UTF-16 content field lexically (wcscmp) against Version_Info.txt; only greater strings are
+  installed. Max 19 characters.
+
+## Returning to the original system
+Both packages omit the bootloader, NK image and DAB firmware. The CE updater still requests a
+MICOM update with the original firmware.hex. Whether the MCU rewrites that image is unknown.
+Both runs can also affect settings on Storage Card2.
+
+X02 has a higher header version than X01. Its payload restores the original Blue.exe and
+Version_Info.txt ("9.1.3") from the base package. The updater ignores CopyFileW results, so
+the displayed version alone cannot confirm that Blue.exe was restored. File identity with the
+unit still needs confirmation. See [phase 2b, section 3](analysis-913-phase2b.md#3-rollback).
+
+Caveat: if the rollback package stays on the USB stick, it will be offered again
+("9.1.3.X02" > "9.1.3").
+
+## Phase 2b results (2026-12-09)
+- The inferred partition mapping points to a staging format (Storage Card3) before extraction
+  and a separate settings backup/format/restore cycle (Storage Card2) after reboot.
+- Repack: the original package is rebuilt byte-identically by tools/lgu_build.py.
+
+## Open questions
+- Does the Dacia Media Nav Evolution Toolbox offer any system update for v1 ("9.4" forum mention)?
+- Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
+- MCU response when the CE updater requests another flash of the same firmware.hex.
+- COREDLL ordinal names are taken from the 7.0.5.MD export table, not yet verified against 9.1.3.
