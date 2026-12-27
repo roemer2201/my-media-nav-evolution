@@ -3,6 +3,10 @@
 Date: 2026-12-09. Nothing was modified, nothing was executed from the firmware.
 Source package is a third-party download (gps-carminat.com), analysis only.
 
+Later [lab checks](lab.md) separately executed the two WinPlay routines and early
+kernel startup. The 9.1.3 COREDLL export table confirms the eight waveOut
+ordinal names below. The read-only phase 2 observations are preserved here.
+
 ## 1. Package
 
 | Item | Value |

@@ -1,0 +1,5 @@
+-r ../requirements.txt
+unicorn==2.1.4
+ziglang==0.13.0
+pyelftools==0.32
+pygame-ce==2.5.6
