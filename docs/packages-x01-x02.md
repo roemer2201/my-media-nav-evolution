@@ -59,6 +59,18 @@ the base package or confirm the software on a unit.
 Offline tests cannot confirm the unit's extraction or copy results, the MCU response, or
 whether the unit runs exactly this 9.1.3 build.
 
+## Repeated offline verification (2026-12-27)
+Run with the tools after the input validation changes, on the same base package.
+- X01 and X02 were rebuilt with the commands above and are byte-identical to the packages listed here.
+- A build named 9.1.3.X01 with the original Blue.exe is refused and leaves no output file.
+- All 6885 files of the base package extract to the same SHA-256 manifest as on 2026-12-09, and the
+  whole package is rebuilt byte-identically.
+- `mips_scan.py`, `fsum.py` and `pe_imports.py` print the same results as before for Blue.exe and
+  UpgradeManager.exe (8 comparisons).
+- The regression suite passes (17 tests).
+
+This says nothing about the behaviour on the unit.
+
 ## Before phase 5 (owner)
 1. Confirm the software version on the unit.
 2. The [project plan](plan.md) calls for an official source package before installation.
