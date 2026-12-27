@@ -60,6 +60,14 @@ class Display(Guest):
         self.objects[key] = value
         return key
 
+    def gdi(self, key, kind):
+        """Look up a guest handle and name the mistake if it has the wrong type."""
+        value = self.objects.get(key)
+        if not isinstance(value, kind):
+            wanted = "font" if kind is pg.font.Font else "solid brush"
+            raise ValueError(f"expected a {wanted} handle, got {key:#x}")
+        return value
+
     def api(self, dll, key):
         if dll != "coredll.dll" or key not in GUI_API:
             return super().api(dll, key)
@@ -91,7 +99,7 @@ class Display(Guest):
         if name == "CreateSolidBrush":
             return self.handle(rgb(a))
         if name == "FillRect":
-            self.frame.fill(self.objects[c], self.region(b))
+            self.frame.fill(self.gdi(c, tuple), self.region(b))
             return 1
         if name == "CreateFontIndirectW":
             height = abs(struct.unpack("<i", self.cpu.mem_read(a, 4))[0])
@@ -101,9 +109,12 @@ class Display(Guest):
             font.set_bold(self.word(a + 16) >= 700)
             return self.handle(font)
         if name == "SelectObject":
+            self.gdi(b, pg.font.Font)  # Only fonts affect the supported drawing calls.
             old, self.current = self.current, b
             return old
         if name == "DeleteObject" and a != self.current and a != 1:
+            if a not in self.objects:
+                raise ValueError(f"DeleteObject got unknown handle {a:#x}")
             del self.objects[a]
             return 1
         if name == "SetTextColor":
@@ -140,7 +151,9 @@ def show(display):
                 event = pg.event.wait()
                 if event.type == pg.QUIT or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE):
                     return
-                if event.type == pg.MOUSEBUTTONUP and event.button == 1:
+                # SDL captures a pressed mouse, so a release can lie outside the window.
+                if (event.type == pg.MOUSEBUTTONUP and event.button == 1
+                        and display.frame.get_rect().collidepoint(event.pos)):
                     display.tap(*event.pos)
         finally:
             pg.display.quit()

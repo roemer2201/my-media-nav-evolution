@@ -16,7 +16,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
 
 import blue
 from main import Bench, boot, firmware_files
-from build import compile_app
+from build import GUI_API, compile_app
 from display import Display, pg, show
 from guest import Guest
 from kernel import Kernel, KSEG0
@@ -39,6 +39,23 @@ class KernelTests(unittest.TestCase):
             result = kernel.trace(64)
         self.assertIn("limit", result["stop"])
         self.assertFalse(result["os_booted"])
+
+    def test_uart_and_oem_milestone(self):
+        text = b"boot\n-OEMInit\r\n"
+        code = struct.pack("<11I",
+                           0x3c08b010, 0x35082000,  # t0 = uncached UART2
+                           0x3c098000, 0x3529002c,  # t1 = text after the code
+                           0x912a0000,              # loop: lbu t2, 0(t1)
+                           0x11400003, 0x25290001,  # beqz t2, done / addiu t1, 1
+                           0x1000fffc, 0xad0a0004,  # b loop / sw t2, 4(t0)
+                           0x1000ffff, 0)           # done: spin
+        blob = image((code + text).ljust(64, b"\0"))
+        with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()):
+            result = Kernel(blob).trace(1000)
+            explored = Kernel(blob).trace(1000, explore=True)
+        self.assertEqual((result["stop"], result["uart"]), ("OEMInit complete", text.decode()))
+        self.assertFalse(result["os_booted"])
+        self.assertIn("limit", explored["stop"])
 
     def test_invalid_images(self):
         blob = image(bytes(16))
@@ -84,6 +101,30 @@ class AppTests(unittest.TestCase):
         pg.event.post(pg.event.Event(pg.MOUSEBUTTONUP, pos=(714, 22), button=1))
         pg.event.post(pg.event.Event(pg.QUIT))
         show(Display(self.app))
+
+    def test_release_outside_window_is_ignored(self):
+        demo = Display(self.app)
+        pg.display.init()
+        for pos in ((-1, 150), (800, 150), (710, -1), (710, 480), (711, 145)):
+            pg.event.post(pg.event.Event(pg.MOUSEBUTTONUP, pos=pos, button=1))
+        pg.event.post(pg.event.Event(pg.QUIT))
+        show(demo)
+        self.assertTrue(demo.waiting)
+        self.assertEqual(demo.labels[4], "98.5")  # Only the last release counts.
+
+    def test_wrong_gdi_handles_are_reported(self):
+        demo = Display(self.app)
+        brush, font = demo.handle((0, 0, 0)), demo.handle(pg.font.Font(None, 20))
+        names = {name: key for key, name in GUI_API.items()}
+        for name, args, message in (("SelectObject", (1, brush), "expected a font handle"),
+                                    ("SelectObject", (1, 999), "expected a font handle"),
+                                    ("FillRect", (1, 0, font), "expected a solid brush handle"),
+                                    ("FillRect", (1, 0, 6), "expected a solid brush handle"),
+                                    ("DeleteObject", (999,), "unknown handle")):
+            values = (*args, 0, 0, 0)
+            with self.subTest(name=name, args=args), patch.object(demo, "arg", values.__getitem__):
+                with self.assertRaisesRegex(ValueError, message):
+                    demo.api("coredll.dll", names[name])
 
     def test_reject_wrong_pe(self):
         for offset, value in ((0x84, 0x14c), (0x98 + 68, 3), (0x98 + 56, 0)):
