@@ -62,6 +62,15 @@ class MediaTests(unittest.TestCase):
         with open_disk(self.iso) as disk, PyFatFS(disk.stream.name, read_only=True) as fat:
             self.assertEqual(sorted(fat.listdir("/")), ["Song.mp3", "a;b.txt", "noext"])
 
+    def test_joliet_invalid_fat_name(self):
+        source = pycdlib.PyCdlib()
+        source.new(joliet=3)
+        source.add_fp(io.BytesIO(b"x"), 1, iso_path="/F.BIN;1", joliet_path="/track:1.mp3;1")
+        source.write(str(self.iso))
+        source.close()
+        with self.assertRaisesRegex(ValueError, "invalid or ambiguous FAT name"), open_disk(self.iso):
+            pass
+
     def test_mbr_and_truncated_partition(self):
         from pyfatfs.PyFat import PyFat
         self.raw.touch()
@@ -235,6 +244,25 @@ class WindowTests(unittest.TestCase):
             for index, message in enumerate(("/a.mp3", "broken", "/c.mp3")):
                 window.control("next")
                 self.assertEqual((window.index, window.message), (index, message))
+
+    @patch.object(pg, "mixer")
+    def test_large_track_stops_previous_audio(self, mixer):
+        window = Window(None)
+        self.addCleanup(window.close)
+        window.disk = SimpleNamespace(stream=SimpleNamespace(name="unused"), partition=0)
+        window.tracks = ["/a.mp3", "/large.mp3", "/b.mp3"]
+        with patch("pyfatfs.PyFatFS.PyFatFS") as volume:
+            fat = volume.return_value.__enter__.return_value
+            fat.getsize.side_effect = (1, 129 << 20, 1)
+            fat.openbin.return_value.__enter__.return_value.read.return_value = b"x"
+            window.control("next")
+            mixer.music.stop.reset_mock()
+            window.control("next")
+            self.assertEqual(window.message, "MP3 exceeds 128 MiB")
+            mixer.music.stop.assert_called_once()
+            window.control("next")
+            self.assertEqual(window.message, "/b.mp3")
+            self.assertEqual(mixer.music.play.call_count, 2)
 
     def test_standby_before_first_frame(self):
         window = Window(None)

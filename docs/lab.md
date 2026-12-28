@@ -94,6 +94,7 @@ The host opens the source read-only and never mounts it.
   using Joliet names when available or ISO 9660 names otherwise. Provide enough
   temporary disk space. The conversion allows up to 100,000 entries, files
   smaller than 4 GiB and a 30 GiB size estimate including directory overhead.
+  Names invalid on FAT or ambiguous after version removal are rejected.
   Audio CDs and UDF-only images are unsupported. The window opens after the
   conversion, whose duration grows roughly with the square of the number of
   files in a folder. On a test host, 400 small files took 4 seconds and 1,500
@@ -103,12 +104,15 @@ The host opens the source read-only and never mounts it.
   The lab provides no security isolation for image parsing or guest applications.
   If a file cannot be played, PREV and NEXT continue with its neighbors.
 
-Create a FAT32 image with dosfstools and mtools, without root access or a mount:
+Create a new FAT32 image with dosfstools and mtools in a fresh directory
+without root access or a mount.
 
 ```sh
-truncate -s 4G music.img
-mkfs.vfat -F 32 -n MUSIC music.img
-mcopy -s -i music.img "/path/to/Musik" ::/
+work="$(mktemp -d "${PWD}/media.XXXXXXXX")" &&
+  truncate -s 4G "${work}/music.img" &&
+  mkfs.vfat -F 32 -n MUSIC "${work}/music.img" &&
+  mcopy -s -i "${work}/music.img" "/path/to/Musik" ::/ &&
+  printf '%s\n' "${work}/music.img"
 ```
 
 On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed

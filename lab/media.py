@@ -80,7 +80,8 @@ def convert_iso(source, target):
                     # Joliet names can carry a version suffix such as ";1" as well.
                     leaf = child if folder else re.sub(r";[0-9]+$", "", child).rstrip(".")
                     path = str(PurePosixPath(parent, leaf))
-                    if (not leaf or leaf in (".", "..") or "/" in leaf or "\\" in path
+                    if (not leaf or leaf.endswith((" ", "."))
+                            or re.search(r'[\x00-\x1f"*/:<>?\\|]', leaf)
                             or ".." in PurePosixPath(path).parts or path.casefold() in seen):
                         raise ValueError(f"invalid or ambiguous FAT name in disc image: {path!r}")
                     seen.add(path.casefold())

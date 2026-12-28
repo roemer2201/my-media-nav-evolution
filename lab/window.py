@@ -129,6 +129,9 @@ class Window:
             try:
                 self.play(1 if key == "next" else -1)
             except (FSError, PyFATException, OSError, ValueError, pg.error) as error:
+                # Reading a bad file can fail before SDL replaces the old song.
+                if pg.mixer.get_init():
+                    pg.mixer.music.stop()
                 self.message = str(error)
         elif key == "stop" and self.disk:
             if pg.mixer.get_init():
