@@ -1,6 +1,7 @@
 """Read-only, 512-byte USB media. Never mount guest filesystems on the host."""
 
 import os
+import re
 import stat
 import struct
 import tempfile
@@ -76,7 +77,8 @@ def convert_iso(source, target):
             for folder, children in ((True, directories), (False, files)):
                 for child in children:
                     src = str(PurePosixPath(parent, child))
-                    leaf = child.split(";")[0].rstrip(".") if not folder and name == "iso_path" else child
+                    # Joliet names can carry a version suffix such as ";1" as well.
+                    leaf = child if folder else re.sub(r";[0-9]+$", "", child).rstrip(".")
                     path = str(PurePosixPath(parent, leaf))
                     if (not leaf or leaf in (".", "..") or "/" in leaf or "\\" in path
                             or ".." in PurePosixPath(path).parts or path.casefold() in seen):

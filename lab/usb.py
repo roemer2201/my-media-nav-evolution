@@ -20,7 +20,7 @@ class Stick:
         self.sectors_read = 0
         self.sense = (0, 0)
         self.control = self.data = self.status = b""
-        self.discard = 0
+        self.discard = self.fill = 0
 
     def setup(self, packet):
         if len(packet) != 8:
@@ -48,7 +48,7 @@ class Stick:
             response = b"\0"  # max LUN
         elif kind == 0x21 and request == 0xff:
             self.status = self.data = b""
-            self.discard = 0
+            self.discard = self.fill = 0
         elif request == 0:
             response = bytes(2)
         elif request not in (1, 5):
@@ -91,6 +91,8 @@ class Stick:
         if error:
             self.sense = error
         self.discard = 0 if flags & 128 else length
+        # Pad the data stage of a failed read, so its CSW is not taken for data.
+        self.fill = length if error and flags & 128 else 0
         self.data = result[:length]
         self.status = struct.pack("<4sIIB", b"USBS", tag, length - len(self.data), bool(error))
 
@@ -109,6 +111,9 @@ class Stick:
         elif endpoint == 1 and pid == 1:
             if self.data:
                 result, self.data = self.data[:size], self.data[size:]
+            elif self.fill:
+                result = bytes(min(size, self.fill))
+                self.fill -= len(result)
             else:
                 result, self.status = self.status[:size], self.status[size:]
             return result
@@ -223,8 +228,9 @@ class Host:
                 result = result[n:]
             token = (token & 0x8000ff00) | residue << 16
             write32(cpu, pointer + 8, token)
-            next_td = td[1] if residue else td[0]
+            # A short packet takes the alternate pointer only if that is valid.
+            next_td = td[1] if residue and not td[1] & 1 else td[0]
             cpu.mem_write(addr + 12, struct.pack("<IIII", pointer, next_td, td[1], token))
-            if token & 0x8000:
+            if token & 0x8000 or residue:  # IOC or short packet
                 self.pending |= 1
             pointer = next_td

@@ -41,9 +41,12 @@ class Window:
         self.index = -1
         self.volume = 50
         self.message = "USB ready" if disk else "No USB image"
-        self.screen.fill(DARK)
-        self.label("Starting Windows CE 6.0 ...", (400, 240), 26)
+        self.splash()
         self.draw_controls()
+
+    def splash(self):
+        self.screen.fill(DARK, (0, 0, *SIZE))
+        self.label("Starting Windows CE 6.0 ...", (400, 240), 26)
 
     def label(self, message, center, size=21, color=TEXT):
         text = self.fonts[size].render(message, True, color)
@@ -84,7 +87,9 @@ class Window:
                 self.message = "No MP3 files on USB"
                 return
             index = (self.index + step) % len(self.tracks) if self.index >= 0 else (0 if step > 0 else -1)
-            track = self.tracks[index]
+            # Select the file first, so a broken one cannot block the buttons.
+            self.index = index % len(self.tracks)
+            track = self.tracks[self.index]
             with fat.openbin(track) as stream:
                 # Decode from an independent buffer after closing the FAT volume.
                 if fat.getsize(track) > 128 * 1024 * 1024:
@@ -95,14 +100,14 @@ class Window:
         pg.mixer.music.load(io.BytesIO(data), "mp3")
         pg.mixer.music.set_volume(0 if self.muted else self.volume / 100)
         pg.mixer.music.play()
-        self.index = index % len(self.tracks)
         self.message = track
 
     def control(self, key):
         """Suspend the display and PC playback without resetting CE."""
         if key == "power":
             self.standby = not self.standby
-            self.clock = self.previous = None
+            self.clock = None
+            self.previous = b""  # redraw the guest or start screen on wake
             if pg.mixer.get_init():
                 if self.standby:
                     pg.mixer.music.pause()
@@ -167,8 +172,11 @@ class Window:
                 self.label(clock, (400, 240), 84)
                 self.clock = clock
                 pg.display.flip()
-        elif pixels and pixels != self.previous:
-            self.screen.blit(surface(pixels), (0, 0))
+        elif pixels != self.previous:
+            if pixels:
+                self.screen.blit(surface(pixels), (0, 0))
+            else:
+                self.splash()
             self.previous = pixels
             pg.display.flip()
         return True

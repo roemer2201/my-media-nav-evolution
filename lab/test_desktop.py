@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pycdlib
@@ -49,6 +50,17 @@ class MediaTests(unittest.TestCase):
             self.assertRaises(ValueError, disk.read, disk.sectors, 1)
         self.assertFalse(image.exists())
         self.assertEqual(self.iso.read_bytes(), original)
+
+    def test_joliet_version_suffix(self):
+        from pyfatfs.PyFatFS import PyFatFS
+        source = pycdlib.PyCdlib()
+        source.new(joliet=3)
+        for number, name in enumerate(("Song.mp3;1", "noext.;1", "a;b.txt")):
+            source.add_fp(io.BytesIO(b"x"), 1, iso_path=f"/F{number}.BIN;1", joliet_path="/" + name)
+        source.write(str(self.iso))
+        source.close()
+        with open_disk(self.iso) as disk, PyFatFS(disk.stream.name, read_only=True) as fat:
+            self.assertEqual(sorted(fat.listdir("/")), ["Song.mp3", "a;b.txt", "noext"])
 
     def test_mbr_and_truncated_partition(self):
         from pyfatfs.PyFat import PyFat
@@ -115,6 +127,30 @@ class UsbTests(unittest.TestCase):
         self.command(stick, 40, 1234)
         self.assertEqual(stick.sense, (5, 0x21))
         self.assertEqual(stick.sectors_read, 1)
+        # The status must not arrive in place of the missing sector.
+        self.assertEqual(stick.transfer(1, 1, b"", 512), bytes(512))
+        self.assertEqual(stick.transfer(1, 1, b"", 13), struct.pack("<4sIIB", b"USBS", 123, 512, 1))
+        self.command(stick, 40)
+        self.assertEqual(stick.transfer(1, 1, b"", 512), bytes([1]) * 512)
+
+    def test_ehci_short_packet(self):
+        cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+        cpu.mem_map(0, 0x8000)
+        cpu.mem_map(EHCI, 0x1000)
+        for following, alternate, retired in ((0x2080, 1, True), (1, 0x2080, True), (1, 1, False)):
+            host = Host(cpu, FakeDisk())
+            for offset, value in [(0x20, 0x21), (0x38, 0x1002), (0x64, 0x1101), (0x64, 0x1001)]:
+                host.access(cpu, EHCI + offset, True, value)
+            cpu.mem_write(0x1000, struct.pack("<7I", 0x1002, 0, 0, 1, 0x2000, 1, 0))
+            cpu.mem_write(0x2000, struct.pack("<8I", 0x2040, 1, 0x80280, 0x3000, 0, 0, 0, 0))
+            cpu.mem_write(0x3000, bytes.fromhex("8006000100004000"))  # 64 bytes, 18 available
+            cpu.mem_write(0x2040, struct.pack("<8I", following, alternate, 0x400180, 0x4000, 0, 0, 0, 0))
+            cpu.mem_write(0x2080, struct.pack("<8I", 1, 1, 0x80, 0, 0, 0, 0, 0))  # status OUT
+            host.poll(cpu)
+            with self.subTest(following=following, alternate=alternate):
+                self.assertEqual(read32(cpu, 0x2048) >> 16, 64 - 18)
+                self.assertEqual(not read32(cpu, 0x2088) & 128, retired)
+                self.assertEqual(host.pending, 1)  # short packet, no IOC anywhere
 
     def test_ehci_control_in_across_pages(self):
         cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
@@ -184,6 +220,31 @@ class WindowTests(unittest.TestCase):
                 self.assertEqual(mixer.music.stop.call_count, 2)
                 self.assertEqual(disk.stream.tell(), 512)
                 self.assertFalse(buttons)
+
+    @patch.object(pg, "mixer")
+    def test_broken_track_does_not_block_next(self, mixer):
+        window = Window(None)
+        self.addCleanup(window.close)
+        window.disk = SimpleNamespace(stream=SimpleNamespace(name="unused"), partition=0)
+        window.tracks = ["/a.mp3", "/b.mp3", "/c.mp3"]
+        with patch("pyfatfs.PyFatFS.PyFatFS") as volume:
+            fat = volume.return_value.__enter__.return_value
+            fat.getsize.return_value = 1
+            fat.openbin.return_value.__enter__.return_value.read.return_value = b"x"
+            mixer.music.load.side_effect = (None, pg.error("broken"), None)
+            for index, message in enumerate(("/a.mp3", "broken", "/c.mp3")):
+                window.control("next")
+                self.assertEqual((window.index, window.message), (index, message))
+
+    def test_standby_before_first_frame(self):
+        window = Window(None)
+        self.addCleanup(window.close)
+        start = window.screen.subsurface((0, 0, 800, 480)).copy().get_buffer().raw
+        for expected in (False, True):
+            window.control("power")
+            self.assertTrue(window(None, []))
+            shown = window.screen.subsurface((0, 0, 800, 480)).copy().get_buffer().raw
+            self.assertEqual(shown == start, expected)
 
     def test_only_guest_pixels_in_capture(self):
         cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)

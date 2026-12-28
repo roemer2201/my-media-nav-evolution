@@ -143,7 +143,10 @@ class Kernel:
                 if desktop and output.endswith(b"Explorer(V2.0) taskbar thread started.\r\n"):
                     board.taskbar = True
                 if len(output) >= (262144 if desktop else 16384):
-                    stop.append("serial output limit")
+                    if view:
+                        del output[:131072]  # an open window has no end, keep the recent log
+                    else:
+                        stop.append("serial output limit")
                 elif target == "boot" and output.endswith(b"\n-OEMInit\r\n"):
                     stop.append("OEMInit complete")
                 elif target == "boot-psc" and output.endswith(b"\nInitializing PSC1 for SPI operation\r\n"):

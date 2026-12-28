@@ -94,10 +94,22 @@ The host opens the source read-only and never mounts it.
   using Joliet names when available or ISO 9660 names otherwise. Provide enough
   temporary disk space. The conversion allows up to 100,000 entries, files
   smaller than 4 GiB and a 30 GiB size estimate including directory overhead.
-  Audio CDs and UDF-only images are unsupported.
+  Audio CDs and UDF-only images are unsupported. The window opens after the
+  conversion, whose duration grows roughly with the square of the number of
+  files in a folder. On a test host, 400 small files took 4 seconds and 1,500
+  took 49 seconds. Build an image as shown below for larger collections.
 - The player reads the same volume independently and decodes one MP3 of up to
   128 MiB at a time through the PC's SDL audio device. Use trusted media only.
   The lab provides no security isolation for image parsing or guest applications.
+  If a file cannot be played, PREV and NEXT continue with its neighbors.
+
+Create a FAT32 image with dosfstools and mtools, without root access or a mount:
+
+```sh
+truncate -s 4G music.img
+mkfs.vfat -F 32 -n MUSIC music.img
+mcopy -s -i music.img "/path/to/Musik" ::/
+```
 
 On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 `Test 1.mp3` from a Joliet ISO. The player loaded a silent test MP3 and
@@ -112,9 +124,10 @@ make -C lab check smoke check-board
 MEDIANAV_LAB_TEST_IMAGE="/path/to/upgrade/Storage Card" make -C lab check check-board
 ```
 
-The output path must be new. A successful headless run saves the guest LCD
-alone and exits. Check the JSON fields `os_booted`, `explorer_taskbar`,
-`entered` and, with an image, `usb.configured` and `usb.sectors_read`.
+The output path must be new, which is checked before the boot. A successful
+headless run saves the guest LCD alone and exits. Check the JSON fields
+`os_booted`, `explorer_taskbar`, `entered` and, with an image,
+`usb.configured` and `usb.sectors_read`.
 The last test command enables local firmware checks with both `NK.bin` and
 `System/Blue.exe`. The full LGU works here too with the reader set up.
 

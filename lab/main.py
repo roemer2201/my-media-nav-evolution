@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.1.0 (2026-12-28)
+Version: 1.1.1 (2026-12-28)
+1.1.1: Check the desktop output path before the boot.
 1.1.0: Add CE boot, Explorer, touch, USB media and virtual radio buttons.
 Flow: select local input, verify/compile it, emulate MIPS code, report.
 Example: python -I lab/main.py demo
@@ -81,6 +82,8 @@ def run(parser, args):
     if args.usb is not None and cmd != "desktop":
         parser.error("--usb is for desktop only")
     if cmd == "desktop":
+        if args.output and (os.path.lexists(args.output) or not args.output.parent.is_dir()):
+            raise ValueError("--output must be a new file in an existing directory")
         if path.is_dir() or path.suffix.lower() == ".lgu":
             nk, = firmware_files(path, ("NK.bin",))
         else:
