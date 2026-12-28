@@ -130,6 +130,12 @@ def write32(cpu, addr, value):
     cpu.mem_write(addr, struct.pack("<I", value))
 
 
+def dma_write(cpu, addr, data):
+    """Store device data in guest RAM and drop code translated from it before."""
+    cpu.mem_write(addr, data)
+    cpu.ctl_remove_cache(0x80000000 + addr, 0x80000000 + addr + len(data))
+
+
 def pages(td, length):
     """Split an EHCI qTD into up to five non-contiguous RAM spans."""
     for pointer in td[3:]:
@@ -224,7 +230,7 @@ class Host:
             for p, n in buffers:
                 if not result:
                     break
-                cpu.mem_write(p, result[:n])
+                dma_write(cpu, p, result[:n])
                 result = result[n:]
             token = (token & 0x8000ff00) | residue << 16
             write32(cpu, pointer + 8, token)

@@ -3,7 +3,7 @@
 import struct
 
 from storage import SECTOR, partitions
-from usb import read32, write32
+from usb import dma_write, read32, write32
 
 SD = 0x10600000
 TX, RX = 0x14002800, 0x14002900
@@ -24,7 +24,8 @@ class MMC:
         self.ext[192] = 6  # EXT_CSD_REV
         self.ext[196] = 3  # CARD_TYPE
         struct.pack_into("<I", self.ext, 212, len(image) // SECTOR)
-        self.status = self.command = self.descriptor = 0
+        self.status = self.command = 0
+        self.descriptors = {}  # next list entry of each running channel
         self.sectors_read = self.sectors_written = 0
         self.volumes_read = set()
         self.pending = None
@@ -71,8 +72,9 @@ class MMC:
                 self.request(cpu, value)
             elif addr == SD + 0x18:
                 self.status &= ~value
-            elif addr in (RX, TX) and not value & 1:
-                self.descriptor = 0
+            elif addr in (RX + 4, TX + 4) or addr in (RX, TX) and not value & 1:
+                # Loading the pointer or stopping the channel starts a new list.
+                self.descriptors.pop(addr & ~4, None)
             elif addr in (RX + 0x10, TX + 0x10):
                 flag = 512 if addr == RX + 0x10 else 256
                 write32(cpu, INTSTAT, read32(cpu, INTSTAT) & ~flag)
@@ -90,7 +92,7 @@ class MMC:
         if (not read32(cpu, channel) & 1 or not read32(cpu, INTEN) & flag
                 or read32(cpu, INTSTAT) & flag):
             return
-        desc = self.descriptor or read32(cpu, channel + 4)
+        desc = self.descriptors.get(channel) or read32(cpu, channel + 4)
         if not desc or desc & 31 or desc > 0x10000000 - 32:
             raise ValueError("invalid MMC DMA descriptor")
         cmd, size, src, _, dst, _, _, link = struct.unpack("<8I", cpu.mem_read(desc, 32))
@@ -102,7 +104,7 @@ class MMC:
                 or not length or length % SECTOR or not 0 < memory <= 0x10000000 - length):
             raise ValueError("invalid MMC DMA transfer")
         if channel == RX:
-            cpu.mem_write(memory, bytes(source[offset:offset + length]))
+            dma_write(cpu, memory, bytes(source[offset:offset + length]))
             if source is self.image:
                 self.sectors_read += length // SECTOR
                 for index, (start, end) in enumerate(self.bounds, 1):
@@ -115,7 +117,7 @@ class MMC:
         write32(cpu, desc + 24, 1)
         write32(cpu, channel + 0x10, 1)
         write32(cpu, INTSTAT, read32(cpu, INTSTAT) | flag)
-        self.descriptor = (link & 0x7ffffff) << 5
+        self.descriptors[channel] = (link & 0x7ffffff) << 5
         if left > length:
             self.pending = (channel, source, offset + length, left - length)
         else:

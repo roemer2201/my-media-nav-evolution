@@ -1,9 +1,12 @@
 """Firmware-free checks for the optional native board build, plus local 9.1.3."""
 
 import os
+import signal
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -14,6 +17,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from board import BOARD, MAC, PSC3, PSC_MILESTONE, StartupBoard
 from kernel import KSEG0
 from main import boot, firmware_files
+
+
+# A guest that refreshes its display every 200000 instructions for about two seconds.
+SUSPEND = """
+import struct, sys, time
+sys.path.insert(0, sys.argv[1])
+import unicorn as uc
+from desktop import DesktopBoard
+cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+cpu.mem_map(0, 0x100000)
+stop = []
+board = DesktopBoard(cpu, stop, None, lambda pixels, buttons: True)
+cpu.mem_write(0x180, struct.pack("<8I", 0x3c08b060, 0x3c090001, 0x2529ffff, 0x1520fffe, 0,
+                                 0xad00000c, 0x1000fffa, 0))
+end = time.monotonic() + 3
+def refresh(machine, *_):
+    if not board.ticks:
+        print("running", flush=True)
+    board.ticks = board.ticks % 3200 + 32
+    board.refresh(machine)
+    if time.monotonic() > end:
+        machine.emu_stop()
+cpu.hook_add(uc.UC_HOOK_MEM_WRITE, refresh, begin=0x1060000c, end=0x1060000f)
+board.run_interactive(cpu, 0x80000180, 1 << 40, stall_seconds=1)
+print(stop)
+"""
 
 
 def words(*instructions):
@@ -111,6 +140,16 @@ class BoardTests(unittest.TestCase):
         cpu.mem_write(0x180, words(0x1000ffff, 0))  # spin without clock progress
         board.run_interactive(cpu, KSEG0 + 0x180, 500_000_000, stall_seconds=0.1)
         self.assertEqual(stop, ["no guest display refresh for 0.1 seconds"])
+
+    def test_suspended_session_is_no_stall(self):
+        # Stop the whole process for longer than the stall limit, as Ctrl-Z does.
+        with subprocess.Popen([sys.executable, "-I", "-c", SUSPEND, str(Path(__file__).resolve().parent)],
+                              stdout=subprocess.PIPE, text=True) as child:
+            self.assertEqual(child.stdout.readline(), "running\n")
+            child.send_signal(signal.SIGSTOP)
+            time.sleep(1.5)
+            child.send_signal(signal.SIGCONT)
+            self.assertEqual(child.communicate(timeout=20)[0], "[]\n")
 
     def test_physical_bus_error_stops(self):
         self.cpu.reg_write(reg.UC_MIPS_REG_T0, 0xb4003000)

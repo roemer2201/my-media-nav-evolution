@@ -3,7 +3,6 @@
 import hashlib
 import struct
 import threading
-import time
 from collections import deque
 
 import unicorn as uc
@@ -86,16 +85,21 @@ class DesktopBoard(StartupBoard):
     def run_interactive(self, cpu, entry, budget, stall_seconds=30):
         """Stop an unresponsive guest even when it no longer polls the window."""
         finished = threading.Event()
+        step = min(1, stall_seconds / 10)
 
         def watch():
-            while not finished.wait(min(1, stall_seconds)):
-                last = self.progress
-                if last is not None and time.monotonic() - last >= stall_seconds:
+            # Count short waits. Wall time also passes while the lab is suspended.
+            last = waited = 0
+            while not finished.wait(step):
+                current = self.progress
+                waited = waited + step if current is not None and current == last else 0
+                last = current
+                if waited >= stall_seconds:
                     self.stop.append(f"no guest display refresh for {stall_seconds:g} seconds")
                     cpu.emu_stop()
                     return
 
-        self.progress = time.monotonic()
+        self.progress = self.ticks
         watcher = threading.Thread(target=watch, daemon=True)
         watcher.start()
         try:
@@ -188,7 +192,7 @@ class DesktopBoard(StartupBoard):
             self.progress = None
             if not self.view(self.frame, self.buttons):
                 self.stop.append(DESKTOP if self.frame else "closed before desktop")
-            self.progress = time.monotonic()
+            self.progress = self.ticks
         if not self.stop and self.started is None and self.ticks >= 60000:
             self.stop.append("desktop startup limit")
         elif not self.view and self.frame and self.ticks >= self.started + 1500:

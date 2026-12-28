@@ -41,7 +41,10 @@ def open_storage(path):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode) or info.st_size != CAPACITY:
         raise ValueError("expected a regular 4 GiB lab storage image")
-    with path.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_COPY) as image:
+    # Private pages without a 4 GiB memory reservation. Python names the Linux flag since 3.13.
+    flags = mmap.MAP_PRIVATE | getattr(mmap, "MAP_NORESERVE", 0x4000)
+    with path.open("rb") as source, mmap.mmap(source.fileno(), 0, flags=flags,
+                                              prot=mmap.PROT_READ | mmap.PROT_WRITE) as image:
         partitions(image)
         yield image
 
@@ -69,6 +72,22 @@ def populate(volume, folder, prefix=""):
         else:
             raise ValueError(f"unsupported storage entry: {entry}")
     return count
+
+
+def count_free(path, offset):
+    """Set the free cluster count, which pyfatfs leaves at the value of an empty volume."""
+    with path.open("r+b") as stream:
+        stream.seek(offset)
+        boot = stream.read(SECTOR)
+        cluster, reserved, fats = struct.unpack_from("<BHB", boot, 13)
+        total, length = struct.unpack_from("<II", boot, 32)
+        info, backup = struct.unpack_from("<HH", boot, 48)
+        clusters = (total - reserved - fats * length) // cluster
+        stream.seek(offset + reserved * SECTOR + 8)
+        free = sum(not entry & 0xfffffff for entry, in struct.iter_unpack("<I", stream.read(4 * clusters)))
+        for sector in (info, backup + info):
+            stream.seek(offset + sector * SECTOR + 488)
+            stream.write(struct.pack("<I", free))
 
 
 def build_storage(root, output):
@@ -107,6 +126,7 @@ def build_storage(root, output):
                 fs.close()
                 with PyFatFS(str(path), offset=offset) as volume:
                     files[name] = populate(volume, root / name) if (root / name).is_dir() else 0
+                count_free(path, offset)
             except (FSError, PyFATException) as exc:
                 raise ValueError(f"cannot build {name}: {exc}") from exc
             start += length

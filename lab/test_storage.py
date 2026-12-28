@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 import unicorn as uc
+from unicorn.mips_const import UC_MIPS_REG_S1, UC_MIPS_REG_S2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mmc import INTEN, INTSTAT, MMC, RX, SD, TX, TIMEOUT
@@ -130,6 +131,74 @@ class StorageTests(unittest.TestCase):
                                              "partitions_read": [2], "persistent": False})
         with open_storage(self.output) as fresh:
             self.assertEqual(fresh[start * SECTOR:(start + 1) * SECTOR], old)
+
+    def test_channels_keep_separate_lists(self):
+        ring = ((0x1000, 0x2000, 0x1040), (0x1040, 0x3000, 0x1000))
+        for address, memory, link in ring:
+            self.descriptor(RX, address, memory, SECTOR, link)
+        write32(self.cpu, RX + 4, 0x1000)
+        self.issue(17)
+        self.card.transfer(self.cpu)
+        self.card.access(self.cpu, RX + 0x10, True, 0)
+        # A write must not follow the read list, although RX is still enabled.
+        self.cpu.mem_write(0x4000, b"W" * SECTOR)
+        self.descriptor(TX, 0x1100, 0x4000, SECTOR)
+        self.issue(24, 3000)
+        self.card.transfer(self.cpu)
+        self.assertEqual(self.image[3000 * SECTOR:3001 * SECTOR], b"W" * SECTOR)
+        self.card.access(self.cpu, TX, True, 8)
+        self.issue(17)
+        self.card.transfer(self.cpu)
+        self.assertEqual(self.cpu.mem_read(0x3000, SECTOR), self.image[:SECTOR])
+
+    def test_new_list_after_stop_command(self):
+        self.descriptor(RX, 0x1040, 0x3000, SECTOR)
+        self.descriptor(RX, 0x1000, 0x2000, SECTOR, 0x1040)
+        self.issue(18, 0, 2)
+        self.card.transfer(self.cpu)
+        self.card.access(self.cpu, RX + 0x10, True, 0)
+        self.issue(12)
+        self.card.access(self.cpu, RX + 4, True, 0x1200)
+        self.descriptor(RX, 0x1200, 0x5000, SECTOR)
+        self.issue(17)
+        self.card.transfer(self.cpu)
+        self.assertEqual(self.cpu.mem_read(0x5000, SECTOR), self.image[:SECTOR])
+        self.assertEqual(self.cpu.mem_read(0x3000, SECTOR), bytes(SECTOR))
+
+    def test_dma_replaces_translated_code(self):
+        def returns(value):
+            return struct.pack("<3I", 0x24020000 | value, 0x03e00008, 0)  # li v0, value / jr ra
+
+        self.image[SECTOR:2 * SECTOR] = returns(2).ljust(SECTOR, b"\0")
+        self.cpu.mem_write(0x4000, returns(1))
+        self.descriptor(RX, 0x1000, 0x4000, SECTOR)
+        self.issue(17, 1)
+        self.cpu.hook_add(uc.UC_HOOK_MEM_WRITE, lambda cpu, *_: self.card.transfer(cpu),
+                          begin=SD + 0x3c, end=SD + 0x3f)
+        # Call the routine, load its replacement by DMA and call it again.
+        code = struct.pack("<11I", 0x3c108000, 0x36104000, 0x0200f809, 0, 0x00408821,
+                           0x3c08b060, 0xad00003c, 0x0200f809, 0, 0x00409021, 0)
+        self.cpu.mem_write(0x6000, code)
+        self.cpu.emu_start(0x80006000, 0x80006000 + len(code), count=100)
+        self.assertEqual(self.card.sectors_read, 1)
+        self.assertEqual([self.cpu.reg_read(r) for r in (UC_MIPS_REG_S1, UC_MIPS_REG_S2)], [1, 2])
+
+    def test_free_cluster_count(self):
+        for (start, _), used in zip(self.card.bounds, (3, 1, 1, 3)):
+            boot, info, spare = (self.image[(start + n) * SECTOR:(start + n + 1) * SECTOR] for n in (0, 1, 7))
+            cluster, reserved, fats = struct.unpack_from("<BHB", boot, 13)
+            total, length = struct.unpack_from("<II", boot, 32)
+            free, = struct.unpack_from("<I", info, 488)
+            self.assertEqual(free, (total - reserved - fats * length) // cluster - used)
+            self.assertEqual(info, spare)
+
+    @unittest.skipIf(Path("/proc/sys/vm/overcommit_memory").read_text().strip() == "2",
+                     "the kernel ignores the flag with strict overcommit")
+    def test_mapping_without_memory_reservation(self):
+        areas = Path("/proc/self/smaps").read_text().split("VmFlags:")
+        flags = next(after.splitlines()[0] for before, after in zip(areas, areas[1:]) if str(self.output.resolve()) in before)
+        self.assertIn("nr", flags.split())
+        self.assertNotIn("ac", flags.split())
 
     def test_transfer_bounds(self):
         with self.assertRaisesRegex(ValueError, "block range"):
