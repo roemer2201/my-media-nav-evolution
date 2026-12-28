@@ -2,10 +2,10 @@
 
 See the [lab plan](lab-plan.md) for the original scope.
 
-The lab has three independent execution contexts. The boot trace comes from
-the CE kernel, the queue display reads two live Blue.exe instances running
-selected routines, and the FM dial is an example application built from C.
-The CE kernel does **not** yet reach the LG desktop or launch either application.
+Use **desktop** for the Windows CE 6.0 Explorer in the 9.1.3 firmware.
+The **bench** runs a shorter kernel trace, two isolated Blue.exe instances
+and a C example. **demo** runs the C example alone. Both application tests
+use separate MIPS processes with a small subset of CE APIs.
 
 ## Run without firmware
 
@@ -30,6 +30,93 @@ offline suite, the loader and compilation tests and the display loop using
 SDL's dummy driver. One firmware test is skipped unless explicitly enabled.
 GitHub Actions runs `check` and `smoke` without firmware on Python 3.9 and 3.12
 for pull requests and pushes to `main`.
+
+## Boot the Windows CE desktop
+
+Use Linux with the tools above, plus Git, a C compiler and CMake (tested
+with 3.31.6). On the first run, Make checks out Unicorn 2.1.4 at
+`8028ec436f2d9376525352dd38ed9ed6b9f6be10`, checks that revision, applies
+[the MIPS changes](../lab/unicorn-mips.patch) and builds a shared library in
+`lab/.venv/board`. Only the board commands use that library. The normal lab
+continues to use the pip version. The first build can take several minutes.
+
+Run from the repository root with a trusted copy of the exact 9.1.3 kernel.
+Make changes into `lab/`, so use absolute paths. For an extracted file there
+is no additional firmware reader to set up.
+
+```sh
+NK="/path/to/upgrade/Storage Card/NK.bin"
+MEDIANAV_LAB_INPUT="${NK}" make -C lab desktop
+```
+
+You can also pass the directory containing `NK.bin` or the full original
+`upgrade.lgu`. For the latter, set up the [external LGU reader](#open-the-firmware-bench)
+first. The desktop command verifies the package and reads just the NK member.
+A partial update such as BT5 or rollback lacks this kernel. The remaining
+LGU files do not become guest drives automatically.
+
+```sh
+MEDIANAV_LAB_INPUT="/path/to/upgrade.lgu" MEDIANAV_LAB_USB="/path/to/music.img" make -C lab desktop
+```
+
+The desktop took about 30 to 60 seconds to appear on the test host after
+the build. Click or double-click the 800 x 480 LCD area with the left mouse
+button. Allow a few seconds for a folder to open. The emulator sends down
+and up samples through the CE touch driver. Dragging is unsupported.
+
+### Virtual radio buttons
+
+The strip below the guest display is part of the PC window. Its power
+and volume controls follow the [Media Nav Evolution guide](https://cdn.group.renault.com/dac/ch/dacia-new-cars/user-manuals/Media-Nav-Evolution_Guide_DE.pdf).
+The playback controls operate a separate SDL player on the PC. No button
+sends commands to the MICOM or injects a tap into Windows CE.
+
+| Button | Keyboard | Effect |
+|---|---|---|
+| Power | F8 | Show the PC clock and pause the player. Press again to resume. CE keeps running. |
+| - / + | - / + | Change the player volume by five percentage points and unmute. |
+| MUTE | M | Toggle mute while preserving the previous level. |
+| PREV | | Play the previous file, wrapping to the last file. |
+| PLAY / NEXT | F5 | Play the first MP3 or advance one file in sorted path order. |
+| STOP | F6 | Stop and reset the track selection. |
+| Close window | Esc | End the session and discard guest RAM. |
+
+### USB media and sound
+
+Select one image **before startup** with `MEDIANAV_LAB_USB`. Restart to change
+it. Open **My Device** and then **MD** in Explorer. The CE USBware driver
+enumerates an emulated high-speed mass storage device and reads its sectors.
+The host opens the source read-only and never mounts it.
+
+- IMG accepts a FAT32 volume or an MBR with a primary FAT32 partition
+  (type 0x0b or 0x0c) using 512-byte sectors.
+- A data file with the `.iso` suffix is converted to a temporary FAT32 image
+  using Joliet names when available or ISO 9660 names otherwise. Provide enough
+  temporary disk space. The conversion allows up to 100,000 entries, files
+  smaller than 4 GiB and a 30 GiB size estimate including directory overhead.
+  Audio CDs and UDF-only images are unsupported.
+- The player reads the same volume independently and decodes one MP3 of up to
+  128 MiB at a time through the PC's SDL audio device. Use trusted media only.
+  The lab provides no security isolation for image parsing or guest applications.
+
+On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
+`Test 1.mp3` from a Joliet ISO. The player loaded a silent test MP3 and
+passed playback, volume, mute, standby, previous and stop checks with dummy
+SDL video and audio. Audible speaker output and the LG player remain untested.
+
+### Headless boot and tests
+
+```sh
+MEDIANAV_LAB_INPUT="${NK}" MEDIANAV_LAB_OUTPUT="/path/to/new-desktop.png" make -C lab desktop
+make -C lab check smoke check-board
+MEDIANAV_LAB_TEST_IMAGE="/path/to/upgrade/Storage Card" make -C lab check check-board
+```
+
+The output path must be new. A successful headless run saves the guest LCD
+alone and exits. Check the JSON fields `os_booted`, `explorer_taskbar`,
+`entered` and, with an image, `usb.configured` and `usb.sectors_read`.
+The last test command enables local firmware checks with both `NK.bin` and
+`System/Blue.exe`. The full LGU works here too with the reader set up.
 
 ## Open the firmware bench
 
@@ -161,31 +248,43 @@ GPIC configuration, scratch registers, synthetic PLL value 56 and stable
 oscillator status. See [Linux Alchemy register definitions](https://github.com/torvalds/linux/blob/master/arch/mips/include/asm/mach-au1x00/au1000.h)
 and [UART offsets](https://android.googlesource.com/kernel/msm/+/6d72b7952fa7d7c61d021398970c29afde6a4443/include/asm-mips/mach-au1x00/au1000.h).
 These are test inputs. Neither the CPU ID nor clock readings represent the
-hardware. The kernel reports an unknown Au1x00. There is no real timer tick
-or interrupt delivery. The trace has a five-million instruction budget and
-ten-second wall limit.
+hardware. The short `boot` and `bench` traces still stop at OEMInit with
+`os_booted` false and a five-million instruction budget.
 
-### Reproduced on 2026-12-27
+### Desktop boot evidence and limits (2026-12-28)
 
-- Used the third-party 9.1.3 package matching the repository SHA-256, both
-  directly and as extracted files. No claim about the software on a specific car.
-- NK.bin SHA-256 `f313bd6763f63a59ed7e7ba536e6bd940b220b94018833c76fe616121ebf1f5f`.
+- Tested the documented third-party 9.1.3 package and its extracted kernel.
+  NK.bin SHA-256 `f313bd6763f63a59ed7e7ba536e6bd940b220b94018833c76fe616121ebf1f5f`.
   106 records, entry 0x80100004, 1,934 named user COREDLL exports.
-- The serial trace identifies LGE ULC2, cold boot, interrupt initialization
-  and the OEMInit completion marker. `os_booted` stays false.
-- The diagnostic command below continues past that marker and currently exits
-  with an error. The last probed instruction at 0x8012184c attempts a store to
-  0xd001fef8. Unicorn reports UC_ERR_WRITE_UNMAPPED and can reset PC to zero.
-  The cause of the missing translation is unresolved.
+- The guest handles the write to 0xd001fef8 through its TLB refill vector.
+  The board build uses a 32-entry TLB, exception delivery, branch delay
+  handling, synthetic CP0 Count and interrupts. With an extracted kernel,
+  `MEDIANAV_LAB_INPUT="${NK}" make -C lab boot-psc` tests startup through the
+  PSC1 SPI initialization message. The diagnostic `explore` profile only
+  implements the early board and exits nonzero at an unsupported operation.
+- The desktop profile sets the boot argument `bRunExplorer=1` in RAM. It
+  checks entry into GWES, the LCD driver and Explorer using both virtual and
+  physical addresses, the serial taskbar message and a known banner hash in
+  the active RGB565 framebuffer. Only then does it report an OS boot.
+  Mouse events feed calibrated samples at the touch driver's PDD/MDD boundary.
+- The device model covers the observed startup sequence and a subset of
+  [EHCI](https://github.com/torvalds/linux/blob/master/include/linux/usb/ehci_def.h)
+  and [USB bulk-only mass storage](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf).
+  Timing is synthetic. The LG shell, internal flash partitions, 3D acceleration,
+  GPS, MICOM, tuner, Bluetooth transport and audio hardware are outside this model.
 
-```sh
-"${PY}" -I lab/main.py explore --input "${CARD}/NK.bin"
-```
+### Navigation startup observation
 
-Further board work starts with MIPS address translation and exception handling.
-A working desktop will also require timer and interrupt delivery, storage,
-display and touch support. The MICOM, tuner, Bluetooth transport and audio
-devices are separate requirements for a complete head unit.
+A separate test used an unmodified copy of the update's `Storage Card4/NNG`
+directory on a FAT32 image. Launching `\MD\NNG\nngnavi.exe` in Explorer
+reached the executable's entry at 0x00ae9920. A diagnostic trace recorded
+file requests for `sys.txt`, `data.zip`, `branding.zip`, device configuration
+and `\Storage Card2\nng\save\preloads\preloadmgr_A.prl`. A request alone
+does not establish that the read succeeded. The normal internal path is
+`\Storage Card4\NNG\nngnavi.exe`. Neither internal volume is present here.
+The tested update also has no `NNG/content/map` files. Explorer remained
+visible during the observation. The reason for the missing navigation UI
+and the ability to calculate routes remain unknown.
 
 ### What the Bluetooth test proves
 

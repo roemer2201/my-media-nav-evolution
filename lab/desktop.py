@@ -1,0 +1,175 @@
+"""9.1.3 board model for booting the ROM Explorer in a private MIPS machine."""
+
+import hashlib
+import struct
+from collections import deque
+
+import unicorn as uc
+from unicorn.mips_const import UC_MIPS_REG_ENDING
+
+from board import StartupBoard
+from usb import EHCI, Host, read32, write32
+
+GPIC, SYS, LCD, VIDEO = 0x10200000, 0x10900000, 0x15000000, 0x30000000
+# Private register IDs of the pinned, process-local Unicorn build.
+TICKS, PC_PHYS, TOUCH_PHYS = range(UC_MIPS_REG_ENDING, UC_MIPS_REG_ENDING + 3)
+PERIOD = 6000
+DESKTOP = "Windows CE Explorer desktop rendered"
+ENTRIES = {
+    # Verify both addresses. Several user processes share the same virtual PCs.
+    0xc0224f60: (0x3b5f60, "gwes.dll"),
+    0xc08a2510: (0xbee510, "ddi_au13xxlcd.dll"),
+    0x136c0: (0x9466c0, "explorer.exe"),
+}
+
+
+def desktop_pixels(cpu):
+    """Read only the known 800x480 RGB565 scanout with window 0 enabled."""
+    if (read32(cpu, LCD + 4) != 0x98f9df80 or not read32(cpu, LCD + 0x24) & 1
+            or read32(cpu, LCD + 0x104) >> 25 & 15 != 6
+            or read32(cpu, LCD + 0x108) >> 8 & 0x1fff != 1600
+            or read32(cpu, LCD + 0x10c) != VIDEO):
+        return None
+    return bytes(cpu.mem_read(VIDEO, 800 * 480 * 2))
+
+
+def has_logo(pixels):
+    # Hash just the central 512x60 banner, independent of clock and icons.
+    banner = b"".join(pixels[i * 1600 + 288:i * 1600 + 1312] for i in range(210, 270))
+    return hashlib.sha256(banner).hexdigest() == "a3cba524be1e4fa8cf9660b3b0012fd0f98fa868bcf78bc99e5a8357cc152e4a"
+
+
+class DesktopBoard(StartupBoard):
+    """Boot the pinned Explorer profile. All physical devices stay disconnected."""
+
+    def __init__(self, cpu, stop, disk, view):
+        super().__init__(cpu, stop)
+        self.view = view
+        self.entries = set()
+        self.buttons = deque()
+        self.sample = None
+        self.enabled_irqs = 0
+        self.irq = None
+        self.frame = None
+        self.started = None
+        self.taskbar = False
+        self.touch_count = 0
+        self.last_touch = 0
+        self.ticks = 0
+        rw = uc.UC_PROT_READ | uc.UC_PROT_WRITE
+        for page in (0x10100000, 0x10101000, 0x10103000):
+            cpu.mem_map(page, 4096, rw)
+            cpu.mem_write(page + 0x1c, b"\x60")
+        # GPU ID zero leaves 3D disabled. CE draws through the 2D LCD driver.
+        for page in (0x10502000, 0x10503000, 0x10600000, 0x10a00000, 0x10a02000,
+                     0x11003000, 0x14002000, 0x14003000, 0x14010000,
+                     EHCI, EHCI + 4096, EHCI + 8192, LCD):
+            cpu.mem_map(page, 4096, rw)
+        cpu.mem_map(VIDEO, 0x2800000, rw)  # LCD, MAE, ITE
+        cpu.mem_map(0x37800000, 0x8800000, rw)  # EXT pool
+        write32(cpu, LCD + 0x48, 4)  # shutdown complete before panel re-init
+        self.usb = Host(cpu, disk)
+        # 9.1.3 reads bRunExplorer from the bootloader's argument block.
+        # This is RAM below the image, never a change to the NK records.
+        cpu.mem_write(0xffc94, b"\x01\x00")
+        cpu.hook_add(uc.UC_HOOK_CODE, self.touch, begin=0xc07b24dc, end=0xc07b24dc)
+        for pc in ENTRIES:
+            cpu.hook_add(uc.UC_HOOK_CODE, self.entry, begin=pc, end=pc)
+        cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, self.devices,
+                     begin=0x10600000, end=0x14021fff)
+
+    def entry(self, cpu, pc, width, _):
+        address, name = ENTRIES[pc]
+        if cpu.reg_read(PC_PHYS) == address:
+            self.entries.add(name)
+
+    def psc(self, cpu, access, offset, value):
+        if super().psc(cpu, access, offset, value):
+            return True
+        if offset == 0x18 and access == uc.UC_MEM_READ:
+            write32(cpu, 0x10a03018, 0x10)  # SMB master done
+        return offset in (0x10, 0x18, 0x1c)
+
+    def devices(self, cpu, access, addr, width, value, _):
+        write = access == uc.UC_MEM_WRITE
+        if EHCI <= addr < EHCI + 8192:
+            self.usb.access(cpu, addr, write, value)
+        elif not write:
+            if addr == 0x10600018:
+                # The SD slot has no card. GO produces a response timeout.
+                write32(cpu, addr, 0x20000 if read32(cpu, addr + 8) & 1 else 0)
+            elif addr in (0x10a02014, 0x10a00014):
+                write32(cpu, addr, 0x1203)  # PSC ready, empty FIFOs
+            elif 0x14002000 <= addr < 0x14003000 and addr & 255 == 0x14:
+                write32(cpu, addr, 1)  # DMA channel halted
+
+    def interrupt(self, cpu, access, addr, value):
+        """Share the emulated IP2 line across RTC, touch and USB."""
+        offset = addr - GPIC
+        if access == uc.UC_MEM_WRITE:
+            if offset == 0x48:
+                self.enabled_irqs |= value
+            elif offset == 0x58:
+                self.enabled_irqs &= ~value
+            if ((offset in (0x48, 0x58) and value & (1 << 20))
+                    or (offset in (0x28, 0x58) and self.irq and value & (1 << (self.irq - 64)))):
+                cpu.reg_write(TICKS, PERIOD if self.enabled_irqs & (1 << 20) else 0)
+                self.irq = None
+        elif offset == 8:
+            write32(cpu, addr, 8)
+        elif offset == 0x30:
+            self.ticks = cpu.reg_read(TICKS)
+            if self.ticks % 8 == 0:
+                self.usb.poll(cpu)
+            if self.ticks % 32 == 0:
+                self.refresh(cpu)
+            if (self.buttons and self.sample is None and self.enabled_irqs & 8
+                    and self.ticks >= self.last_touch + 75):
+                self.sample = self.buttons.popleft()
+                self.last_touch = self.ticks
+                self.irq = 67
+            elif (self.ticks % 4 == 0 and self.enabled_irqs & (1 << 26)
+                  and self.usb.pending & self.usb.enabled):
+                self.irq = 90
+            else:
+                self.irq = 84
+            write32(cpu, addr, self.irq)
+
+    def touch(self, cpu, pc, width, _):
+        # Supply calibrated samples at the touch driver's PDD/MDD boundary,
+        # just before its thread consumes the flags and invokes GWES.
+        if self.sample is None:
+            return
+        flags, x, y = self.sample
+        physical = cpu.reg_read(TOUCH_PHYS)
+        if not (0 < physical < 0x10000000 and (physical & 4095) <= 4096 - 20):
+            raise ValueError("unmapped touch sample")
+        write32(cpu, physical, flags)
+        cpu.mem_write(physical + 12, struct.pack("<II", y * 4, x * 4))
+        self.sample = None
+        self.touch_count += 1
+
+    def refresh(self, cpu):
+        pixels = desktop_pixels(cpu) if self.taskbar and len(self.entries) == len(ENTRIES) else None
+        if pixels and self.started is None and has_logo(pixels):
+            self.started = self.ticks
+        if self.started is not None and pixels:
+            self.frame = pixels
+        if self.view and not self.view(self.frame, self.buttons):
+            self.stop.append(DESKTOP if self.frame else "closed before desktop")
+        elif self.started is None and self.ticks >= 60000:
+            self.stop.append("desktop startup limit")
+        elif not self.view and self.frame and self.ticks >= self.started + 1500:
+            self.stop.append(DESKTOP)
+        if self.stop:
+            cpu.emu_stop()
+
+    def report(self):
+        info = {"os_booted": self.frame is not None, "rtc_ticks": self.ticks,
+                "entered": sorted(self.entries), "touch_samples": self.touch_count,
+                "explorer_taskbar": self.taskbar}
+        if self.usb.stick:
+            stick = self.usb.stick
+            info["usb"] = {"configured": stick.configured, "sectors_read": stick.sectors_read,
+                           "sectors": stick.disk.sectors, "read_only": True}
+        return info

@@ -52,7 +52,7 @@ class KernelTests(unittest.TestCase):
         blob = image((code + text).ljust(64, b"\0"))
         with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()):
             result = Kernel(blob).trace(1000)
-            explored = Kernel(blob).trace(1000, explore=True)
+            explored = Kernel(blob).trace(1000, target="explore")
         self.assertEqual((result["stop"], result["uart"]), ("OEMInit complete", text.decode()))
         self.assertFalse(result["os_booted"])
         self.assertIn("limit", explored["stop"])
@@ -270,7 +270,7 @@ class CommandTests(unittest.TestCase):
 class FirmwareTests(unittest.TestCase):
     def test_local_image_and_interactive_queue(self):
         nk, data = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]))
-        report = boot(nk, False, True)
+        report = boot(nk, "boot", True)
         self.assertEqual(report["stop"], "OEMInit complete")
         self.assertEqual((report["records"], report["named_exports"]), (106, 1934))
         self.assertIn("LGE ULC2", report["uart"])

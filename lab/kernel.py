@@ -5,7 +5,10 @@ import struct
 from collections import deque
 
 import unicorn as uc
-from unicorn.mips_const import UC_MIPS_REG_PC, UC_MIPS_REG_S3
+from unicorn.mips_const import UC_CPU_MIPS32_74KF, UC_MIPS_REG_K0, UC_MIPS_REG_PC, UC_MIPS_REG_S3
+
+from board import PSC_MILESTONE, StartupBoard
+from desktop import DesktopBoard
 
 NK_SHA256 = "f313bd6763f63a59ed7e7ba536e6bd940b220b94018833c76fe616121ebf1f5f"
 KSEG0 = 0x80000000
@@ -97,15 +100,27 @@ class Kernel:
             exports[base + key] = self.image[offset:end].decode("ascii")
         return exports
 
-    def trace(self, budget=5_000_000, *, explore=False):
-        """Stop at the OEM milestone or report the guest fault without skipping it."""
+    def trace(self, budget=None, *, target="boot", verbose=False, disk=None, view=None, capture=None):
+        """Stop at an observed startup milestone or trace to a fault or limit."""
         if self.digest != NK_SHA256:
             raise ValueError("unknown NK.bin SHA-256, refusing to execute as 9.1.3")
+        if target not in ("boot", "boot-psc", "explore", "desktop"):
+            raise ValueError("unknown kernel trace target")
+        desktop = target == "desktop"
+        extended = target != "boot"
+        if budget is None:
+            if desktop:
+                budget = (1 << 60) if view else 1_500_000_000
+            else:
+                budget = 180_000_000 if extended else 5_000_000
+        if budget <= 0:
+            raise ValueError("expected a positive instruction budget")
         cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32 | uc.UC_MODE_LITTLE_ENDIAN)
+        cpu.ctl_set_cpu_model(UC_CPU_MIPS32_74KF)
         cpu.mem_map(0, RAM)
         cpu.mem_write(self.base - KSEG0, bytes(self.image))
         # Au13xx reset fixture: ready UART, stable oscillator, synthetic PLL.
-        # Only model the registers touched here. No timer or IRQ delivery.
+        # The desktop profile adds timer and IRQ delivery below.
         for addr, length in ((UART, 4096), (GPIC, 8192), (SYS, 4096)):
             cpu.mem_map(addr, length, uc.UC_PROT_READ | uc.UC_PROT_WRITE)
         cpu.mem_write(UART + 0x1c, b"\x60")
@@ -114,14 +129,40 @@ class Kernel:
         output = bytearray()
         blocks = deque(maxlen=8)
         stop = []
+        board = None
+        if desktop:
+            board = DesktopBoard(cpu, stop, disk, view)
+        elif extended:
+            board = StartupBoard(cpu, stop)
+        refills = 0
+        first_miss = None
 
         def registers(machine, access, addr, width, value, _):
             if addr == UART + 4 and access == uc.UC_MEM_WRITE:
                 output.append(value & 255)
-                if len(output) >= 16384:
+                if desktop and output.endswith(b"Explorer(V2.0) taskbar thread started.\r\n"):
+                    board.taskbar = True
+                if len(output) >= (262144 if desktop else 16384):
                     stop.append("serial output limit")
-                elif not explore and output.endswith(b"\n-OEMInit\r\n"):
+                elif target == "boot" and output.endswith(b"\n-OEMInit\r\n"):
                     stop.append("OEMInit complete")
+                elif target == "boot-psc" and output.endswith(b"\nInitializing PSC1 for SPI operation\r\n"):
+                    if (first_miss == 0xd001fef8 and board.ready_seen and len(board.mac_words) == 3
+                            and b"\n-OEMInit\r\n" in output and b"[OAL] loader pool:" in output
+                            and b"Initializing PSC3 for SMBUS operation\r\n" in output):
+                        stop.append(PSC_MILESTONE)
+                    else:
+                        stop.append("incomplete startup before PSC1")
+            elif desktop and GPIC <= addr < GPIC + 0x100:
+                board.interrupt(machine, access, addr, value)
+            elif desktop and addr == SYS + 0x58 and access == uc.UC_MEM_READ:
+                machine.mem_write(addr, struct.pack("<I", board.ticks))
+            elif desktop and addr - SYS in (0x10, 0x50, 0x64):
+                return
+            elif extended and width == 4 and (addr - SYS in (0x20, 0x28)
+                                              or (addr == SYS + 0x40 and access == uc.UC_MEM_READ)):
+                # FREQCTRL0 and CLKSRC retain writes. TOYREAD stays at zero.
+                return
             elif not (addr - UART in {0x10, 0x14, 0x18, 0x1c, 0x28, 0x100}
                       or addr - SYS in {0, 0x14, 0x18, 0x1c, 0x3c, 0x44, 0x48, 0x58, 0x60}
                       or addr - GPIC in {0x48, 0x50, 0x54, 0x58, 0x5c, 0x60}
@@ -133,7 +174,9 @@ class Kernel:
         for addr, length in ((UART, 4096), (GPIC, 8192), (SYS, 4096)):
             cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, registers,
                          begin=addr, end=addr + length - 1)
-        cpu.hook_add(uc.UC_HOOK_BLOCK, lambda m, pc, n, _: blocks.append(hex(pc)))
+        # A Python callback per block dominates the longer run.
+        if not extended or (verbose and not desktop):
+            cpu.hook_add(uc.UC_HOOK_BLOCK, lambda m, pc, n, _: blocks.append(hex(pc)))
         # Unicorn can reset PC to zero on translation failure. Capture the
         # effective store address before this known 9.1.3 instruction runs.
         diagnostic = {}
@@ -141,13 +184,36 @@ class Kernel:
         def store_probe(machine, pc, width, _):
             diagnostic.update(pc=hex(pc), destination=hex((machine.reg_read(UC_MIPS_REG_S3) - 8) & 0xffffffff))
 
-        if explore:
+        def refill_probe(machine, pc, width, _):
+            # Immediately after OEMTlbMissHandler reads CP0.BadVAddr into k0.
+            nonlocal refills, first_miss
+            refills += 1
+            if first_miss is None:
+                first_miss = machine.reg_read(UC_MIPS_REG_K0)
+
+        if extended:
             cpu.hook_add(uc.UC_HOOK_CODE, store_probe, begin=0x8012184c, end=0x8012184c)
+            cpu.hook_add(uc.UC_HOOK_CODE, refill_probe, begin=0x8010442c, end=0x8010442c)
         try:
-            cpu.emu_start(self.entry, 0, timeout=10_000_000, count=budget)
+            timeout = 90_000_000 if extended else 10_000_000
+            if desktop:
+                timeout = 0 if view else 240_000_000
+            cpu.emu_start(self.entry, 0, timeout=timeout, count=budget)
         except uc.UcError as error:
             stop.append(str(error))
-        return {**({"last_probed_store": diagnostic} if diagnostic else {}),
-                "stop": stop[0] if stop else "execution limit or early exit",
-                "pc": hex(cpu.reg_read(UC_MIPS_REG_PC)), "last_blocks": list(blocks),
-                "uart": output.decode("ascii", "replace"), "os_booted": False}
+        report = {"stop": stop[0] if stop else "execution limit or early exit",
+                  "pc": hex(cpu.reg_read(UC_MIPS_REG_PC)), "last_blocks": list(blocks),
+                  "uart": output.decode("ascii", "replace"), "os_booted": False}
+        if desktop:
+            report.update(board.report())
+            if capture and board.frame:
+                capture(board.frame)
+        if diagnostic:
+            report["last_probed_store"] = diagnostic
+        if extended:
+            report.update(refill_handler_entries=refills,
+                          first_tlb_miss=hex(first_miss) if first_miss is not None else None,
+                          mac_words_read=len(board.mac_words), psc3_ready_seen=board.ready_seen)
+            if board.fault:
+                report["bus_fault"] = board.fault
+        return report
