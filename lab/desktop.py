@@ -16,6 +16,7 @@ GPIC, SYS, LCD, VIDEO = 0x10200000, 0x10900000, 0x15000000, 0x30000000
 # Private register IDs of the pinned, process-local Unicorn build.
 TICKS, PC_PHYS, TOUCH_PHYS = range(UC_MIPS_REG_ENDING, UC_MIPS_REG_ENDING + 3)
 PERIOD = 6000
+STARTUP_TICKS = 240000  # about the instruction budget of a headless boot
 DESKTOP = "Windows CE Explorer desktop rendered"
 ENTRIES = {
     # Verify both addresses. Several user processes share the same virtual PCs.
@@ -193,7 +194,7 @@ class DesktopBoard(StartupBoard):
             if not self.view(self.frame, self.buttons):
                 self.stop.append(DESKTOP if self.frame else "closed before desktop")
             self.progress = self.ticks
-        if not self.stop and self.started is None and self.ticks >= 60000:
+        if not self.stop and self.started is None and self.ticks >= STARTUP_TICKS:
             self.stop.append("desktop startup limit")
         elif not self.view and self.frame and self.ticks >= self.started + 1500:
             self.stop.append(DESKTOP)
