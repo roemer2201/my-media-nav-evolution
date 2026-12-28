@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.0.0 (2026-12-27)
-Flow: select local input, verify/compile it, run bounded MIPS code, report.
+Version: 1.1.1 (2026-12-28)
+1.1.1: Check the desktop output path before the boot.
+1.1.0: Add CE boot, Explorer, touch, USB media and virtual radio buttons.
+Flow: select local input, verify/compile it, emulate MIPS code, report.
 Example: python -I lab/main.py demo
 CLI options override MEDIANAV_LAB_* variables, then built-in defaults.
 """
@@ -27,15 +29,19 @@ from build import GUI_API, compile_app
 from display import Display, pg, show
 from bench import Bench
 from kernel import Kernel
+from board import PSC_MILESTONE
+from desktop import DESKTOP
+from media import open_disk
+from window import Window, surface
 
 LGU_SHA256 = "090ffaef5c4047a1bcd6c9a0114c4e8569e63513a11088c532c5b0f609aeb568"
 EXAMPLE = HERE / "apps" / "radio.c"
 
 
-def firmware_files(path):
-    """Use a Storage Card tree or read only the two needed members of the known LGU."""
+def firmware_files(path, members=("NK.bin", "System/Blue.exe")):
+    """Use a Storage Card tree or read selected members of the known LGU."""
     if path.is_dir():
-        return (path / "NK.bin").read_bytes(), (path / "System" / "Blue.exe").read_bytes()
+        return tuple((path / name).read_bytes() for name in members)
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != LGU_SHA256:
         raise ValueError("expected the documented full 9.1.3 upgrade.lgu or Storage Card directory")
@@ -46,17 +52,17 @@ def firmware_files(path):
         lgu.check_names(archive.namelist())
         paths = {lgu.safe_name(p): p for p in archive.namelist()}
         return tuple(archive.read(paths["upgrade/Storage Card/" + p], pwd=password)
-                     for p in ("NK.bin", "System/Blue.exe"))
+                     for p in members)
 
 
-def boot(data, explore, verbose):
+def boot(data, target, verbose, **options):
     """Report partial boot separately from successful execution of applications."""
     kernel = Kernel(data)
     exports = kernel.coredll()
     for number, name in {**GUI_API, **WAVE_API}.items():
         if exports.get(number) != name:
             raise ValueError(f"COREDLL mismatch for {name} at ordinal {number}")
-    report = kernel.trace(explore=explore)
+    report = kernel.trace(target=target, verbose=verbose, **options)
     report.update(records=kernel.records, named_exports=len(exports), entry=hex(kernel.entry))
     if verbose:
         report["sha256"] = kernel.digest
@@ -69,19 +75,44 @@ def run(parser, args):
     cmd, path = args.command, args.input
     if cmd not in ("demo", "smoke", "build") and path is None:
         parser.error(f"{cmd} requires --input")
-    if (args.output is not None) != (cmd == "build"):
-        parser.error("build requires --output, other commands do not accept it")
+    if cmd == "build" and args.output is None:
+        parser.error("build requires --output")
+    if args.output is not None and cmd not in ("desktop", "build"):
+        parser.error("--output is for desktop and build only")
+    if args.usb is not None and cmd != "desktop":
+        parser.error("--usb is for desktop only")
+    if cmd == "desktop":
+        if args.output and (os.path.lexists(args.output) or not args.output.parent.is_dir()):
+            raise ValueError("--output must be a new file in an existing directory")
+        if path.is_dir() or path.suffix.lower() == ".lgu":
+            nk, = firmware_files(path, ("NK.bin",))
+        else:
+            nk = path.read_bytes()
+        frames = []
+        with open_disk(args.usb) as disk:
+            view = None if args.output else Window(disk)
+            try:
+                result = boot(nk, cmd, args.verbose, disk=disk,
+                              view=view, capture=frames.append)
+            finally:
+                if view:
+                    view.close()
+        if args.output and result["stop"] == DESKTOP:
+            with lgu.new_output(args.output, binary=True) as stream:
+                pg.image.save(surface(frames[0]), stream, "desktop.png")
+            result["created"] = str(args.output)
+        return {"kernel": result}
     if cmd == "exports":
         return Kernel(path.read_bytes()).coredll()
     if cmd in ("firmware", "bench"):
         nk, blue = firmware_files(path)
-        kernel = boot(nk, False, args.verbose)
+        kernel = boot(nk, "boot", args.verbose)
         if cmd == "bench" and kernel["stop"] == "OEMInit complete":
             show(Bench(compile_app(EXAMPLE), kernel, blue))
             return {"kernel": kernel}
         return {"kernel": kernel, "wave": compare(blue)}
-    if cmd in ("boot", "explore"):
-        return {"kernel": boot(path.read_bytes(), cmd == "explore", args.verbose)}
+    if cmd in ("boot", "boot-psc", "explore"):
+        return {"kernel": boot(path.read_bytes(), cmd, args.verbose)}
     if cmd == "blue":
         return {"wave": compare(path.read_bytes())}
 
@@ -114,13 +145,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     env = os.environ.get
     parser.add_argument("command", nargs="?", default=env("MEDIANAV_LAB_COMMAND", "demo"),
-                        choices=("demo", "build", "run", "smoke", "firmware", "bench", "blue", "boot", "explore", "exports"),
+                        choices=("demo", "build", "run", "smoke", "firmware", "bench", "blue", "boot", "boot-psc", "explore", "desktop", "exports"),
                         help="MEDIANAV_LAB_COMMAND (default: demo)")
     parser.add_argument("--input", type=Path, default=env("MEDIANAV_LAB_INPUT"),
                         help="MEDIANAV_LAB_INPUT: demo/build/smoke C source (default radio.c), run trusted PE, "
-                             "bench/firmware full LGU or Storage Card, blue Blue.exe, boot/explore/exports NK.bin")
+                             "bench/firmware full LGU or Storage Card, blue Blue.exe, desktop full LGU, Storage Card or NK.bin, boot/boot-psc/explore/exports NK.bin")
     parser.add_argument("--output", type=Path, default=env("MEDIANAV_LAB_OUTPUT"),
-                        help="MEDIANAV_LAB_OUTPUT: new PE path for build only")
+                        help="MEDIANAV_LAB_OUTPUT: new PE (build) or headless PNG (desktop)")
+    parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
+                        help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop)")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("-s", "--silent", action="store_true", help="errors only (MEDIANAV_LAB_SILENT=1)")
     group.add_argument("-v", "--verbose", action="store_true", help="include hashes (MEDIANAV_LAB_VERBOSE=1)")
@@ -134,8 +167,13 @@ def main():
         report = run(parser, args)
         if not args.silent:
             print(json.dumps(report, indent=2))
-        if "kernel" in report and report["kernel"]["stop"] != "OEMInit complete":
-            parser.exit(1, f"kernel trace stopped: {report['kernel']['stop']}\n")
+        expected = {"boot-psc": PSC_MILESTONE, "desktop": DESKTOP}.get(args.command, "OEMInit complete")
+        if "kernel" in report and report["kernel"]["stop"] != expected:
+            kernel = report["kernel"]
+            hint = ""
+            if kernel.get("refill_handler_entries") == 0 and "last_probed_store" in kernel:
+                hint = f" (for guest TLB handling use make -C lab {args.command})"
+            parser.exit(1, f"kernel trace stopped: {kernel['stop']}{hint}\n")
     except (OSError, ValueError, KeyError, RuntimeError, pefile.PEFormatError, unicorn.UcError,
             subprocess.CalledProcessError, zipfile.BadZipFile, pg.error) as error:
         parser.exit(1, f"error: {error}\n")

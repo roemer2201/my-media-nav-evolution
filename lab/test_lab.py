@@ -52,10 +52,20 @@ class KernelTests(unittest.TestCase):
         blob = image((code + text).ljust(64, b"\0"))
         with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()):
             result = Kernel(blob).trace(1000)
-            explored = Kernel(blob).trace(1000, explore=True)
+            explored = Kernel(blob).trace(1000, target="explore")
         self.assertEqual((result["stop"], result["uart"]), ("OEMInit complete", text.decode()))
         self.assertFalse(result["os_booted"])
         self.assertIn("limit", explored["stop"])
+
+    def test_serial_limit_spares_open_window(self):
+        code = struct.pack("<5I", 0x3c08b010, 0x35082000, 0xad0a0004, 0x1000fffe, 0)  # sw in a loop
+        blob = image(code.ljust(64, b"\0"))
+        with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()):
+            headless = Kernel(blob).trace(900_000, target="desktop")
+            window = Kernel(blob).trace(900_000, target="desktop", view=lambda pixels, buttons: True)
+        self.assertEqual(headless["stop"], "serial output limit")
+        self.assertIn("execution limit", window["stop"])
+        self.assertLess(len(window["uart"]), 262144)
 
     def test_invalid_images(self):
         blob = image(bytes(16))
@@ -258,6 +268,16 @@ class CommandTests(unittest.TestCase):
             self.assertIn("DeleteObject got unknown handle", result.stderr)
             self.assertNotIn("Traceback", result.stderr)
 
+    def test_desktop_output_checked_before_boot(self):
+        with tempfile.TemporaryDirectory() as work:
+            existing = Path(work) / "old.png"
+            existing.write_bytes(b"keep")
+            for output in (existing, Path(work) / "missing" / "new.png"):
+                result = self.cli("desktop", "--input", HERE / "test_lab.py", "--output", output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--output must be a new file", result.stderr)
+            self.assertEqual(existing.read_bytes(), b"keep")
+
     def test_no_accidental_firmware_execution(self):
         for args in (("firmware",), ("boot", "--input", HERE / "test_lab.py"),
                      ("blue", "--input", HERE / "test_lab.py"), ("demo", "-s", "-v")):
@@ -270,7 +290,7 @@ class CommandTests(unittest.TestCase):
 class FirmwareTests(unittest.TestCase):
     def test_local_image_and_interactive_queue(self):
         nk, data = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]))
-        report = boot(nk, False, True)
+        report = boot(nk, "boot", True)
         self.assertEqual(report["stop"], "OEMInit complete")
         self.assertEqual((report["records"], report["named_exports"]), (106, 1934))
         self.assertIn("LGE ULC2", report["uart"])

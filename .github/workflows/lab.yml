@@ -26,3 +26,5 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: make -C lab check
       - run: make -C lab smoke
+      - if: matrix.python == '3.12'
+        run: make -C lab check-board

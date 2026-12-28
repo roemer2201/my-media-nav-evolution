@@ -1,0 +1,120 @@
+diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+index 77168f3..fc7b94f 100644
+--- a/qemu/accel/tcg/cpu-exec.c
++++ b/qemu/accel/tcg/cpu-exec.c
+@@ -390,2 +390,15 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
+         CPUMIPSState *env = &(MIPS_CPU(cpu)->env);
++#if !defined(TARGET_MIPS64) && !defined(TARGET_WORDS_BIGENDIAN)
++        /* CE installs its own refill and general exception vectors.
++         * Dispatch before Unicorn replaces the fault PC. Preserve the
++         * normal error path for nested faults and physical bus errors. */
++        if ((cpu->exception_index == EXCP_TLBL || cpu->exception_index == EXCP_TLBS ||
++             cpu->exception_index == EXCP_LTLBL || cpu->exception_index == EXCP_AdEL ||
++             cpu->exception_index == EXCP_AdES || cpu->exception_index == EXCP_SYSCALL) &&
++            !(env->CP0_Status & ((1U << CP0St_EXL) | (1U << CP0St_ERL) | (1U << CP0St_BEV)))) {
++            uc->invalid_error = UC_ERR_OK;
++            CPU_GET_CLASS(cpu)->do_interrupt(cpu);
++            return false;
++        }
++#endif
+         env->active_tc.PC = uc->next_pc;
+@@ -444,2 +457,14 @@ static inline bool cpu_handle_interrupt(CPUState *cpu,
+
++#if defined(TARGET_MIPS) && !defined(TARGET_MIPS64) && !defined(TARGET_WORDS_BIGENDIAN)
++    CPUMIPSState *env = &(MIPS_CPU(cpu)->env);
++    if (env->board_period && cpu->uc->emu_counter >= env->board_deadline &&
++        !(env->hflags & MIPS_HFLAG_BMASK)) {
++        env->CP0_Cause |= 1U << 10;
++        if (cc->cpu_exec_interrupt(cpu, CPU_INTERRUPT_HARD)) {
++            env->board_ticks++;
++            env->board_deadline = cpu->uc->emu_counter + env->board_period;
++            *last_tb = NULL;
++        }
++    }
++#endif
+     if (unlikely(cpu->interrupt_request)) {
+diff --git a/qemu/target/mips/cp0_helper.c b/qemu/target/mips/cp0_helper.c
+index e3600c2..8ee1f32 100644
+--- a/qemu/target/mips/cp0_helper.c
++++ b/qemu/target/mips/cp0_helper.c
+@@ -349,4 +349,4 @@ target_ulong helper_mfc0_count(CPUMIPSState *env)
+ {
+-    // return (int32_t)cpu_mips_get_count(env);
+-    return 0;
++    /* Synthetic Count for short driver delays: 336000 counts per 6000 instructions. */
++    return (uint32_t)env->CP0_Count + (uint32_t)env->uc->emu_counter * 56u;
+ }
+@@ -1070,3 +1070,3 @@ void helper_mtc0_count(CPUMIPSState *env, target_ulong arg1)
+ {
+-    //cpu_mips_store_count(env, arg1);
++    env->CP0_Count = arg1 - (uint32_t)env->uc->emu_counter * 56u;
+ }
+diff --git a/qemu/target/mips/cpu.h b/qemu/target/mips/cpu.h
+index 95f6bf5..86639d4 100644
+--- a/qemu/target/mips/cpu.h
++++ b/qemu/target/mips/cpu.h
+@@ -737,2 +737,6 @@ struct CPUMIPSState {
+     uint32_t CP0_BadInstrX;
++    /* Optional external board clock, disabled on reset. */
++    uint32_t board_period;
++    uint64_t board_deadline;
++    uint32_t board_ticks;
+ /*
+diff --git a/qemu/target/mips/translate.c b/qemu/target/mips/translate.c
+index 3fab57b..4409ac4 100644
+--- a/qemu/target/mips/translate.c
++++ b/qemu/target/mips/translate.c
+@@ -13101,11 +13101,5 @@ static inline void clear_branch_hflags(DisasContext *ctx)
+     ctx->hflags &= ~MIPS_HFLAG_BMASK;
+-    if (ctx->base.is_jmp == DISAS_NEXT) {
+-        save_cpu_state(ctx, 0);
+-    } else {
+-        /*
+-         * It is not safe to save ctx->hflags as hflags may be changed
+-         * in execution time by the instruction in delay / forbidden slot.
+-         */
+-        tcg_gen_andi_i32(tcg_ctx, tcg_ctx->hflags, tcg_ctx->hflags, ~MIPS_HFLAG_BMASK);
+-    }
++    /* A memory hook may have restored the delay-slot flags at runtime,
++     * even if saved_hflags still describes the pre-branch state. */
++    tcg_gen_andi_i32(tcg_ctx, tcg_ctx->hflags, tcg_ctx->hflags, ~MIPS_HFLAG_BMASK);
+ }
+diff --git a/qemu/target/mips/translate_init.inc.c b/qemu/target/mips/translate_init.inc.c
+index 3e395c7..7636b65 100644
+--- a/qemu/target/mips/translate_init.inc.c
++++ b/qemu/target/mips/translate_init.inc.c
+@@ -304,3 +304,3 @@ const mips_def_t mips_defs[] =
+                     (MMU_TYPE_R4000 << CP0C0_MT),
+-        .CP0_Config1 = MIPS_CONFIG1 | (1 << CP0C1_FP) | (15 << CP0C1_MMU) |
++        .CP0_Config1 = MIPS_CONFIG1 | (1 << CP0C1_FP) | (31 << CP0C1_MMU) |
+                        (0 << CP0C1_IS) | (3 << CP0C1_IL) | (1 << CP0C1_IA) |
+diff --git a/qemu/target/mips/unicorn.c b/qemu/target/mips/unicorn.c
+index 7785265..95265c1 100644
+--- a/qemu/target/mips/unicorn.c
++++ b/qemu/target/mips/unicorn.c
+@@ -94,2 +94,16 @@ uc_err reg_read(void *_env, int mode, unsigned int regid, void *value,
+             break;
++        /* Private board registers: ticks, physical PC and the touch
++         * sample on the CE driver's stack. No architectural aliases. */
++        case UC_MIPS_REG_ENDING + 1:
++            CHECK_REG_TYPE(mipsreg_t);
++            *(mipsreg_t *)value = mips_cpu_get_phys_page_debug(env_cpu(env), env->active_tc.PC);
++            break;
++        case UC_MIPS_REG_ENDING + 2:
++            CHECK_REG_TYPE(mipsreg_t);
++            *(mipsreg_t *)value = mips_cpu_get_phys_page_debug(env_cpu(env), env->active_tc.gpr[29] + 0x20);
++            break;
++        case UC_MIPS_REG_ENDING:
++            CHECK_REG_TYPE(mipsreg_t);
++            *(mipsreg_t *)value = env->board_ticks;
++            break;
+         case UC_MIPS_REG_CP0_CONFIG3:
+@@ -192,2 +206,8 @@ uc_err reg_write(void *_env, int mode, unsigned int regid, const void *value,
+             break;
++        case UC_MIPS_REG_ENDING:
++            CHECK_REG_TYPE(mipsreg_t);
++            env->board_period = *(mipsreg_t *)value;
++            env->CP0_Cause &= ~(1U << 10);
++            env->board_deadline = env->uc->emu_counter + env->board_period;
++            break;
+         case UC_MIPS_REG_CP0_STATUS:

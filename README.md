@@ -18,11 +18,20 @@ Run `make -C lab demo` on a Linux desktop to build and start the C radio example
 Use `make -C lab smoke` without a display. The first run creates a local virtual
 environment and downloads the lab dependencies. No firmware is needed for either.
 
-The [lab guide](docs/lab.md) also explains how to open the interactive bench with
-a local 9.1.3 image. It executes early Windows CE startup up to the OEMInit log
-marker and compares actual WinPlay routines in Blue.exe with simulated audio.
-The C demo runs in a separate MIPS process emulator. The LG desktop, radio
-hardware, Bluetooth stack and updater are outside the current model.
+With the [documented 9.1.3 image](docs/analysis-913-phase2.md), boot Windows CE
+Explorer in an 800 x 480 display with mouse input and virtual radio buttons.
+Use the absolute path to your own extracted kernel on Linux with Git, CMake,
+a C compiler, GNU Make and Python 3 with venv and pip.
+
+```sh
+MEDIANAV_LAB_INPUT="/path/to/Storage Card/NK.bin" make -C lab desktop
+```
+
+The [lab guide](docs/lab.md#boot-the-windows-ce-desktop) covers the full LGU,
+read-only FAT32 and ISO media, PC-side MP3 playback and headless testing.
+The separate firmware bench traces early startup and compares WinPlay routines
+in Blue.exe with simulated audio. The LG home screen, MICOM, radio receiver
+and on-device audio path remain unverified.
 
 ## Documentation
 - [docs/plan.md](docs/plan.md) - phases, decisions, way back to the original software, open points

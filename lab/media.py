@@ -1,0 +1,129 @@
+"""Read-only, 512-byte USB media. Never mount guest filesystems on the host."""
+
+import os
+import re
+import stat
+import struct
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
+
+SECTOR = 512
+MIB = 1024 * 1024
+
+
+def fat32(boot, sectors):
+    """Check the BPB and bounds before passing a volume to the guest."""
+    if len(boot) != SECTOR or boot[510:] != b"\x55\xaa":
+        return False
+    size, cluster, reserved, fats, roots, small, _, fat16 = struct.unpack_from("<HBHBHHBH", boot, 11)
+    total, length = struct.unpack_from("<II", boot, 32)
+    root, = struct.unpack_from("<I", boot, 44)
+    if (size != SECTOR or not cluster or cluster > 128 or cluster & (cluster - 1)
+            or not reserved or fats not in (1, 2) or roots or small or fat16 or total > sectors):
+        return False
+    clusters = (total - reserved - fats * length) // cluster
+    return 65525 <= clusters < 0xffffff5 and 2 <= root < clusters + 2 <= length * 128
+
+
+class Disk:
+    def __init__(self, stream):
+        self.stream = stream
+        length = os.fstat(stream.fileno()).st_size
+        self.sectors = length // SECTOR
+        if length % SECTOR or not 0 < self.sectors <= 0xffffffff:
+            raise ValueError("expected a whole number of 512-byte sectors")
+        boot = self.read(0, 1)
+        if fat32(boot, self.sectors):
+            self.partition = 0
+            return
+        if boot[510:] == b"\x55\xaa":
+            for entry in range(446, 510, 16):
+                kind, start, count = struct.unpack_from("<B3xII", boot, entry + 4)
+                if (kind in (0x0b, 0x0c) and start and start + count <= self.sectors
+                        and fat32(self.read(start, 1), count)):
+                    self.partition = start
+                    return
+        raise ValueError("expected FAT32 volume or MBR with a FAT32 primary partition")
+
+    def read(self, start, count):
+        if not (0 <= count <= 65535 and 0 <= start <= self.sectors - count):
+            raise ValueError("USB read outside image")
+        self.stream.seek(start * SECTOR)
+        data = self.stream.read(count * SECTOR)
+        if len(data) != count * SECTOR:
+            raise ValueError("short USB image read")
+        return data
+
+
+def convert_iso(source, target):
+    """Project an ISO 9660/Joliet data disc into a private, disposable FAT32 image."""
+    import pycdlib
+    from fs.errors import FSError
+    from pyfatfs.PyFat import PyFat
+    from pyfatfs.PyFatFS import PyFatFS
+    from pyfatfs._exceptions import PyFATException
+
+    iso = pycdlib.PyCdlib()
+    opened = False
+    try:
+        iso.open_fp(source)
+        opened = True
+        name = "joliet_path" if iso.has_joliet() else "iso_path"
+        entries = []
+        seen = set()
+        size = 64 * MIB
+        for parent, directories, files in iso.walk(**{name: "/"}):
+            for folder, children in ((True, directories), (False, files)):
+                for child in children:
+                    src = str(PurePosixPath(parent, child))
+                    # Joliet names can carry a version suffix such as ";1" as well.
+                    leaf = child if folder else re.sub(r";[0-9]+$", "", child).rstrip(".")
+                    path = str(PurePosixPath(parent, leaf))
+                    if (not leaf or leaf.endswith((" ", "."))
+                            or re.search(r'[\x00-\x1f"*/:<>?\\|]', leaf)
+                            or ".." in PurePosixPath(path).parts or path.casefold() in seen):
+                        raise ValueError(f"invalid or ambiguous FAT name in disc image: {path!r}")
+                    seen.add(path.casefold())
+                    length = 0 if folder else iso.get_record(**{name: src}).get_data_length()
+                    size += length + 16384
+                    if length >= 2**32 or size > 30 * 1024 * MIB or len(entries) >= 100000:
+                        raise ValueError("disc exceeds temporary FAT32 image limits")
+                    entries.append((folder, path, src))
+        if not entries:
+            raise ValueError("no ISO 9660 files or directories found")
+        target.touch(exist_ok=False)
+        volume = PyFat()
+        volume.mkfs(str(target), PyFat.FAT_TYPE_FAT32, size=(size + size // 32 + 511) & ~511,
+                    label="MEDIANAV", volume_id=0x913)
+        volume.close()
+        with PyFatFS(str(target)) as fs:
+            for folder, path, src in entries:
+                if folder:
+                    fs.makedir(path)
+                else:
+                    with fs.openbin(path, "w") as stream:
+                        iso.get_file_from_iso_fp(stream, **{name: src}, blocksize=1024 * 1024)
+    except (pycdlib.pycdlibexception.PyCdlibException, FSError, PyFATException) as exc:
+        raise ValueError(f"cannot convert data ISO to FAT32: {exc}") from exc
+    finally:
+        if opened:
+            iso.close()
+
+
+@contextmanager
+def open_disk(path):
+    if path is None:
+        yield None
+        return
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("USB input must be a regular image file")
+    with path.open("rb") as source:
+        if path.suffix.lower() == ".iso":
+            with tempfile.TemporaryDirectory(prefix="medianav-usb-") as directory:
+                temp = Path(directory) / "stick.img"
+                convert_iso(source, temp)
+                with temp.open("rb") as stream:
+                    yield Disk(stream)
+        else:
+            yield Disk(source)
