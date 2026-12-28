@@ -100,7 +100,7 @@ class Kernel:
             exports[base + key] = self.image[offset:end].decode("ascii")
         return exports
 
-    def trace(self, budget=None, *, target="boot", verbose=False, disk=None, view=None, capture=None):
+    def trace(self, budget=None, *, target="boot", verbose=False, disk=None, view=None, capture=None, storage=None):
         """Stop at an observed startup milestone or trace to a fault or limit."""
         if self.digest != NK_SHA256:
             raise ValueError("unknown NK.bin SHA-256, refusing to execute as 9.1.3")
@@ -131,7 +131,7 @@ class Kernel:
         stop = []
         board = None
         if desktop:
-            board = DesktopBoard(cpu, stop, disk, view)
+            board = DesktopBoard(cpu, stop, disk, view, storage)
         elif extended:
             board = StartupBoard(cpu, stop)
         refills = 0
@@ -198,10 +198,11 @@ class Kernel:
             cpu.hook_add(uc.UC_HOOK_CODE, store_probe, begin=0x8012184c, end=0x8012184c)
             cpu.hook_add(uc.UC_HOOK_CODE, refill_probe, begin=0x8010442c, end=0x8010442c)
         try:
-            timeout = 90_000_000 if extended else 10_000_000
-            if desktop:
-                timeout = 0 if view else 240_000_000
-            cpu.emu_start(self.entry, 0, timeout=timeout, count=budget)
+            if desktop and view:
+                board.run_interactive(cpu, self.entry, budget)
+            else:
+                timeout = 240_000_000 if desktop else 90_000_000 if extended else 10_000_000
+                cpu.emu_start(self.entry, 0, timeout=timeout, count=budget)
         except uc.UcError as error:
             stop.append(str(error))
         report = {"stop": stop[0] if stop else "execution limit or early exit",

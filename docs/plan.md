@@ -47,15 +47,17 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Does the Dacia Media Nav Evolution Toolbox offer any system update for v1 ("9.4" forum mention)?
 - Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
 - MCU response when the CE updater requests another flash of the same firmware.hex.
-- Which internal storage volumes and MICOM messages are required for the LG UI?
-- How far will the navigation program start with the expected internal paths?
+- Which services and MICOM messages are required for the LG UI?
+- What else does the navigation program require after it starts from Storage Card4?
 
 ## Lab update (2026-12-28)
 
 The guest TLB refill handler now services the mapped store after OEMInit.
 The [desktop profile](lab.md#boot-the-windows-ce-desktop) reaches Windows CE
 Explorer and can open a read-only USB stick. The virtual buttons control the
-emulator display and host player. No firmware or hardware was modified.
+emulator display and host player. The [internal MMC model](lab.md#internal-storage)
+also mounts four FAT32 partitions in Explorer. Guest writes to the internal
+image are discarded at shutdown. No firmware or hardware was modified.
 
 ## Lab update (2026-12-27)
 

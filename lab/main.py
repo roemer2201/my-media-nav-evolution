@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.1.1 (2026-12-28)
+Version: 1.2.0 (2026-12-28)
+1.2.0: Build internal FAT32 volumes and emulate MMC with session-only writes.
 1.1.1: Check the desktop output path before the boot.
 1.1.0: Add CE boot, Explorer, touch, USB media and virtual radio buttons.
 Flow: select local input, verify/compile it, emulate MIPS code, report.
@@ -32,6 +33,7 @@ from kernel import Kernel
 from board import PSC_MILESTONE
 from desktop import DESKTOP
 from media import open_disk
+from storage import build_storage, open_storage
 from window import Window, surface
 
 LGU_SHA256 = "090ffaef5c4047a1bcd6c9a0114c4e8569e63513a11088c532c5b0f609aeb568"
@@ -75,12 +77,16 @@ def run(parser, args):
     cmd, path = args.command, args.input
     if cmd not in ("demo", "smoke", "build") and path is None:
         parser.error(f"{cmd} requires --input")
-    if cmd == "build" and args.output is None:
-        parser.error("build requires --output")
-    if args.output is not None and cmd not in ("desktop", "build"):
-        parser.error("--output is for desktop and build only")
+    if cmd in ("build", "storage") and args.output is None:
+        parser.error(f"{cmd} requires --output")
+    if args.output is not None and cmd not in ("desktop", "build", "storage"):
+        parser.error("--output is for desktop, storage and build only")
     if args.usb is not None and cmd != "desktop":
         parser.error("--usb is for desktop only")
+    if args.storage is not None and cmd != "desktop":
+        parser.error("--storage is for desktop only")
+    if cmd == "storage":
+        return build_storage(path, args.output)
     if cmd == "desktop":
         if args.output and (os.path.lexists(args.output) or not args.output.parent.is_dir()):
             raise ValueError("--output must be a new file in an existing directory")
@@ -89,10 +95,10 @@ def run(parser, args):
         else:
             nk = path.read_bytes()
         frames = []
-        with open_disk(args.usb) as disk:
+        with open_storage(args.storage) as storage, open_disk(args.usb) as disk:
             view = None if args.output else Window(disk)
             try:
-                result = boot(nk, cmd, args.verbose, disk=disk,
+                result = boot(nk, cmd, args.verbose, disk=disk, storage=storage,
                               view=view, capture=frames.append)
             finally:
                 if view:
@@ -145,13 +151,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     env = os.environ.get
     parser.add_argument("command", nargs="?", default=env("MEDIANAV_LAB_COMMAND", "demo"),
-                        choices=("demo", "build", "run", "smoke", "firmware", "bench", "blue", "boot", "boot-psc", "explore", "desktop", "exports"),
+                        choices=("demo", "build", "run", "smoke", "firmware", "bench", "blue", "boot", "boot-psc", "explore", "desktop", "storage", "exports"),
                         help="MEDIANAV_LAB_COMMAND (default: demo)")
     parser.add_argument("--input", type=Path, default=env("MEDIANAV_LAB_INPUT"),
                         help="MEDIANAV_LAB_INPUT: demo/build/smoke C source (default radio.c), run trusted PE, "
-                             "bench/firmware full LGU or Storage Card, blue Blue.exe, desktop full LGU, Storage Card or NK.bin, boot/boot-psc/explore/exports NK.bin")
+                             "bench/firmware full LGU or Storage Card, blue Blue.exe, storage extracted upgrade folder, desktop full LGU, Storage Card or NK.bin, boot/boot-psc/explore/exports NK.bin")
     parser.add_argument("--output", type=Path, default=env("MEDIANAV_LAB_OUTPUT"),
-                        help="MEDIANAV_LAB_OUTPUT: new PE (build) or headless PNG (desktop)")
+                        help="MEDIANAV_LAB_OUTPUT: new PE (build), internal IMG (storage) or headless PNG (desktop)")
+    parser.add_argument("--storage", type=Path, default=env("MEDIANAV_LAB_STORAGE"),
+                        help="MEDIANAV_LAB_STORAGE: internal MMC image, changes discarded on exit (desktop)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop)")
     group = parser.add_mutually_exclusive_group()
