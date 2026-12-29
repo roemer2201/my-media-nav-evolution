@@ -17,6 +17,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
 import blue
 from main import Bench, boot, firmware_files
 from build import GUI_API, compile_app
+from desktop import DesktopBoard
 from display import Display, STOCK_FONT, WINDOW, pg, show
 from guest import Guest
 from kernel import Kernel, KSEG0
@@ -26,6 +27,19 @@ def image(code, *, entry=KSEG0):
     """Frame a single synthetic MIPS record."""
     return (b"B000FF\n" + struct.pack("<5I", KSEG0, len(code), KSEG0, len(code), sum(code))
             + code + struct.pack("<3I", 0, entry, 0))
+
+
+def printer(text):
+    """Frame a program that writes the text to UART2 and then spins."""
+    code = struct.pack("<11I",
+                       0x3c08b010, 0x35082000,  # t0 = uncached UART2
+                       0x3c098000, 0x3529002c,  # t1 = text after the code
+                       0x912a0000,              # loop: lbu t2, 0(t1)
+                       0x11400003, 0x25290001,  # beqz t2, done / addiu t1, 1
+                       0x1000fffc, 0xad0a0004,  # b loop / sw t2, 4(t0)
+                       0x1000ffff, 0)           # done: spin
+    data = code + text + b"\0"
+    return image(data.ljust((len(data) + 3) & ~3, b"\0"))
 
 
 class KernelTests(unittest.TestCase):
@@ -42,20 +56,29 @@ class KernelTests(unittest.TestCase):
 
     def test_uart_and_oem_milestone(self):
         text = b"boot\n-OEMInit\r\n"
-        code = struct.pack("<11I",
-                           0x3c08b010, 0x35082000,  # t0 = uncached UART2
-                           0x3c098000, 0x3529002c,  # t1 = text after the code
-                           0x912a0000,              # loop: lbu t2, 0(t1)
-                           0x11400003, 0x25290001,  # beqz t2, done / addiu t1, 1
-                           0x1000fffc, 0xad0a0004,  # b loop / sw t2, 4(t0)
-                           0x1000ffff, 0)           # done: spin
-        blob = image((code + text).ljust(64, b"\0"))
+        blob = printer(text)
         with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()):
             result = Kernel(blob).trace(1000)
             explored = Kernel(blob).trace(1000, target="explore")
         self.assertEqual((result["stop"], result["uart"]), ("OEMInit complete", text.decode()))
         self.assertFalse(result["os_booted"])
         self.assertIn("limit", explored["stop"])
+
+    def test_launcher_failure_and_profiles(self):
+        failure = "[LAUNCHER] Launching failed. [0x00000002]"
+        blob = printer(f"CCmd::Send TIMEOUT\r\nCCmd::Send OK\r\n{failure}\r\n".encode())
+        digest = patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest())
+        with digest, patch("desktop.MMC"), patch("kernel.DesktopBoard", wraps=DesktopBoard) as board:
+            for target, timeouts in (("launcher", None), ("services", 1)):
+                with self.subTest(target=target):
+                    report = Kernel(blob).trace(5000, target=target, storage=object())
+                    self.assertEqual(report["stop"], failure)
+                    self.assertFalse(report["os_booted"])
+                    self.assertEqual(report.get("micom_timeout_lines"), timeouts)
+                    self.assertEqual(board.call_args.kwargs["profile"], target)
+                    for options in ({}, {"storage": object(), "disk": object()}):
+                        with self.assertRaisesRegex(ValueError, "requires internal storage"):
+                            Kernel(blob).trace(5000, target=target, **options)
 
     def test_serial_limit_spares_open_window(self):
         code = struct.pack("<5I", 0x3c08b010, 0x35082000, 0xad0a0004, 0x1000fffe, 0)  # sw in a loop

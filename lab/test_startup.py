@@ -1,16 +1,18 @@
 """Firmware-free checks for UART1 delivery and startup diagnostics."""
 
+import hashlib
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import unicorn as uc
 from unicorn import mips_const as reg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from desktop import DesktopBoard, GPIC, OBSERVE_TICKS, PC_PHYS, PERIOD, SERVICES, TICKS
-from startup import APP, OPEN, RETURN, ROM, StartupFiles
+from desktop import (APPLICATIONS, DesktopBoard, GPIC, LAUNCHER, OBSERVE_TICKS, PC_PHYS, PERIOD,
+                     SERVICES, STARTUP_TICKS, TICKS)
+from startup import APP, MICOM, OPEN, RETURN, ROM, UPGRADE, StartupFiles
 from uart import IER, IIR, IRQ, TX
 
 
@@ -29,6 +31,7 @@ class SerialTests(unittest.TestCase):
         return self.board.irq
 
     def test_irq_masks_and_bank_specific_ack(self):
+        self.assertEqual(IRQ, 17)  # AU1300_UART1_INT in the Linux Alchemy headers
         self.interrupt(0x48, 1 << 20)
         self.board.com2.access(self.cpu, uc.UC_MEM_WRITE, TX, 4, 65, None)
         self.assertEqual(self.interrupt(0x30), 84)
@@ -70,6 +73,47 @@ class SerialTests(unittest.TestCase):
         self.board.refresh(self.cpu)
         self.assertEqual(self.board.stop, ["incomplete COM2 or service startup"])
         self.assertNotIn(SERVICES, self.board.stop)
+
+
+class StartupOrderTests(unittest.TestCase):
+    """The exit status must not depend on a program or ROM module that never ran."""
+
+    def play(self, profile, *events):
+        cpu = Mock()
+        cpu.mem_read.return_value = bytes(128)
+        digest = hashlib.sha256(bytes(128)).hexdigest()
+        programs = {pc: (name, digest) for pc, (name, _) in APPLICATIONS.items()}
+        board = DesktopBoard(cpu, [], None, None, profile=profile)
+        with patch.dict(APPLICATIONS, programs):
+            for board.ticks, event in enumerate(events, 1):
+                if event == "rom":
+                    for pc, (address, _) in board.rom.items():
+                        cpu.reg_read.return_value = address
+                        board.entry(cpu, pc, 4, None)
+                elif event == "serial":
+                    board.com2.sent = board.com2.acknowledged = 1
+                else:
+                    pc = next(pc for pc, (name, _) in programs.items() if name == event)
+                    cpu.reg_read.return_value = 0x1000000 | pc & 4095
+                    board.application(cpu, pc, 4, None)
+                board.refresh(cpu)
+        while not board.stop and board.ticks <= STARTUP_TICKS:
+            board.ticks += 32
+            board.refresh(cpu)
+        return board.stop
+
+    def test_only_the_verified_sequence_succeeds(self):
+        for profile, events, stop in (
+                ("launcher", ("rom", UPGRADE), LAUNCHER),
+                ("launcher", (UPGRADE, "rom"), "incomplete ULC startup"),
+                ("launcher", ("rom", MICOM), "ULC launcher startup limit"),
+                ("services", ("rom", UPGRADE, "serial", MICOM), SERVICES),
+                ("services", (UPGRADE, "rom", "serial", MICOM), "incomplete ULC startup"),
+                ("services", ("rom", "serial", MICOM, UPGRADE), "incomplete COM2 or service startup"),
+                ("services", ("rom", UPGRADE, MICOM), "incomplete COM2 or service startup"),
+                ("services", ("rom", UPGRADE, "serial"), "ULC launcher startup limit")):
+            with self.subTest(profile=profile, events=events):
+                self.assertEqual(self.play(profile, *events)[:1], [stop])
 
 
 class FileTraceTests(unittest.TestCase):
