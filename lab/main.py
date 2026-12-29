@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.5.1 (2026-12-29)
+Version: 1.6.0 (2026-12-29)
+1.6.0: Extend optional LG home experiments in the services profile.
 1.5.1: Validate synthetic profile defaults before opening any output files.
 1.5.0: Add optional synthetic MICOM input and private COM2 capture.
 1.4.0: Trace COM2 transmission and startup of the original MICOM manager.
@@ -38,6 +39,7 @@ from kernel import Kernel
 from board import PSC_MILESTONE
 from desktop import DESKTOP, HOME, LAUNCHER, SERVICES
 from media import open_disk
+from micom import BOOT_MODES
 from storage import build_storage, open_storage
 from window import Window, surface
 
@@ -84,9 +86,9 @@ def run(parser, args):
         parser.error(f"{cmd} requires --input")
     if cmd in ("build", "storage") and args.output is None:
         parser.error(f"{cmd} requires --output")
-    home = cmd == "services" and args.micom == "boot"
+    home = cmd == "services" and args.micom in BOOT_MODES
     if args.window and (not home or args.output):
-        parser.error("--window requires services --micom boot without --output")
+        parser.error("--window requires services --micom boot or boot-poll without --output")
     if args.output is not None and not home and cmd not in ("desktop", "build", "storage"):
         parser.error("--output is for desktop, storage, build or services --micom boot")
     if args.usb is not None and cmd != "desktop":
@@ -185,14 +187,14 @@ def main():
                              "bench/firmware full LGU or Storage Card, blue Blue.exe, storage extracted upgrade folder, "
                              "desktop/launcher/services full LGU, Storage Card or NK.bin, boot/boot-psc/explore/exports NK.bin")
     parser.add_argument("--output", type=Path, default=env("MEDIANAV_LAB_OUTPUT"),
-                        help="MEDIANAV_LAB_OUTPUT: new PE (build), internal IMG (storage) or PNG (desktop, services --micom boot)")
+                        help="MEDIANAV_LAB_OUTPUT: new PE (build), internal IMG (storage) or PNG (desktop, services --micom boot or boot-poll)")
     parser.add_argument("--storage", type=Path, default=env("MEDIANAV_LAB_STORAGE"),
                         help="MEDIANAV_LAB_STORAGE: private MMC image (optional for desktop, required for launcher and services)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop)")
     parser.add_argument("--window", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_WINDOW") == "1",
-                        help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot)")
-    profiles = ("off", "ack", "boot")
+                        help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot or boot-poll)")
+    profiles = ("off", "ack", *BOOT_MODES)
     parser.add_argument("--micom", choices=profiles, default=env("MEDIANAV_LAB_MICOM") or "off",
                         help="MEDIANAV_LAB_MICOM: synthetic startup input (services only, default off)")
     # Recording needs the switch on every run. Never enable it through the environment.
@@ -203,7 +205,7 @@ def main():
     args = parser.parse_args()
     # argparse does not apply choices to defaults supplied by the environment.
     if args.micom not in profiles:
-        parser.error("MEDIANAV_LAB_MICOM must be off, ack or boot")
+        parser.error("MEDIANAV_LAB_MICOM must be one of " + ", ".join(profiles))
     if args.micom == "off":
         args.micom = None
     if not (args.silent or args.verbose):
@@ -216,7 +218,7 @@ def main():
         if not args.silent:
             print(json.dumps(report, indent=2))
         expected = {"boot-psc": PSC_MILESTONE, "desktop": DESKTOP,
-                    "launcher": LAUNCHER, "services": HOME if args.micom == "boot" else SERVICES}.get(args.command, "OEMInit complete")
+                    "launcher": LAUNCHER, "services": HOME if args.micom in BOOT_MODES else SERVICES}.get(args.command, "OEMInit complete")
         if "kernel" in report and report["kernel"]["stop"] != expected:
             kernel = report["kernel"]
             hint = ""

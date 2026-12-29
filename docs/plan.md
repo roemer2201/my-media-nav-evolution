@@ -93,6 +93,14 @@ remain unknown. The prompt was left unanswered.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
 
+### MICOM after boot status
+
+The [post-boot call table](lab.md#micom-after-boot-status) separates
+event acknowledgements from reads that require payloads. The optional
+`boot-poll` experiment acknowledges only the periodic empty command 255
+after the boot handler runs. The same LG menu appeared with fewer timeouts.
+Read data, write effects and physical responses remain unverified.
+
 ### Timer and storage checks
 
 The [interrupt tests](lab.md#interrupt-scheduling-and-mmc-status) reproduce
