@@ -481,6 +481,30 @@ class BootTests(unittest.TestCase):
         self.assertEqual(report["stop"], "[LAUNCHER] Launching failed. [0x00000002]")
         self.assertEqual(report["applications"], {})
 
+    def test_class_nine_hub_descriptor_request(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from test_hub import HubProbe
+        from usb import Host
+
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        disk = SimpleNamespace(sectors=0)
+        probes = []
+
+        def host(cpu, media):
+            controller = Host(cpu, media)
+            controller.stick = HubProbe(media, cpu.emu_stop)
+            probes.append(controller.stick)
+            return controller
+
+        with patch("desktop.Host", host):
+            report = boot(nk, "desktop", False, disk=disk)
+        probe, = probes
+        self.assertTrue(probe.requested)
+        self.assertTrue(report["usb"]["configured"])
+        self.assertEqual(report["usb"]["sectors_read"], 0)
+        self.assertNotIn("bus_fault", report)
+
     def test_internal_storage_and_usb(self):
         from desktop import DESKTOP
         from media import open_disk

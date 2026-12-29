@@ -129,6 +129,35 @@ On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 passed playback, volume, mute, standby, previous and stop checks with dummy
 SDL video and audio. Audible speaker output and the LG player remain untested.
 
+### USB hub probe
+
+A test-only class 9 device replaces the stick for one desktop boot in
+`check-board` when `MEDIANAV_LAB_TEST_IMAGE` is set. Its device and interface
+descriptors identify a high-speed hub with one interrupt IN endpoint.
+After configuration, the test stops on exactly the nine-byte hub descriptor
+request (bmRequestType 0xa0, bRequest 0x06, wValue 0x2900, wIndex 0,
+wLength 9). The offline tests check partial descriptor reads, wrong setup
+fields and a request before configuration. No hub descriptor is returned.
+
+**Observed on 9.1.3.** CE selected configuration 1 and issued this request
+at board tick 53504, with zero disk sectors read. A separate local trace
+matched the ROM module ranges with the executed physical addresses.
+USBware2.dll entered at 0xc07d202c (physical 0x00b7a02c). The code that
+built the request belongs to USBware.dll. At 0xc09d7014 and 0xc09d7018
+it loads 0xa0 and 6, selects descriptor type 0x29 at 0xc09d7034, sets
+length 9 at 0xc09d703c and submits at 0xc09d705c (physical 0x00e8805c).
+The last observed submission preceded the setup packet by six ticks.
+
+This demonstrates hub discovery by the combined CE stack. It does not
+establish independent hub support inside USBware2.dll or successful
+downstream enumeration. The current lab has a single device and polls
+the asynchronous EHCI schedule. Multiple devices would require a hub
+descriptor, per-port power, reset, status and change bits, periodic
+interrupt transfers and routing by address and endpoint, including
+address zero during enumeration. Full- and low-speed children would
+also need split transactions through a transaction translator.
+See the [hub class definitions](https://codebrowser.dev/linux/linux/include/uapi/linux/usb/ch11.h.html).
+
 ### Internal storage
 
 The optional internal MMC is independent of the USB stick. For the full update,
