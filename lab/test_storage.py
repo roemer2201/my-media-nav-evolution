@@ -10,7 +10,7 @@ import unicorn as uc
 from unicorn.mips_const import UC_MIPS_REG_S1, UC_MIPS_REG_S2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mmc import INTEN, INTSTAT, MMC, RX, SD, TX, TIMEOUT
+from mmc import COMMAND_READY, DATA_DONE, INTEN, INTSTAT, MMC, RX, SD, TX, TIMEOUT
 from storage import CAPACITY, SECTOR, build_storage, open_storage, partitions
 from usb import read32, write32
 
@@ -127,6 +127,23 @@ class StorageTests(unittest.TestCase):
         self.assertIsNone(self.card.pending)
         self.assertEqual(self.cpu.mem_read(0x4200, 8), b"preserve")
         self.assertEqual(read32(self.cpu, 0x1040), 0)
+
+    def test_dma_does_not_acknowledge_command_ready(self):
+        for clear_first in (True, False):
+            with self.subTest(clear_first=clear_first):
+                self.issue(17)
+                self.descriptor(RX, 0x1000, 0x2000, SECTOR)
+                if clear_first:
+                    self.card.access(self.cpu, SD + 0x18, True, COMMAND_READY)
+                self.card.transfer(self.cpu)
+                expected = DATA_DONE if clear_first else COMMAND_READY | DATA_DONE
+                self.assertEqual(self.card.status, expected)
+                self.card.access(self.cpu, SD + 0x18, True, DATA_DONE)
+                self.assertEqual(self.card.status, expected & COMMAND_READY)
+                self.card.access(self.cpu, SD + 0x18, True, COMMAND_READY)
+                self.assertEqual(self.card.status, 0)
+                self.card.access(self.cpu, RX + 0x10, True, 0)
+                self.card.access(self.cpu, RX, True, 0)
 
     def test_write_is_session_only(self):
         start = self.card.bounds[1][0] + 123

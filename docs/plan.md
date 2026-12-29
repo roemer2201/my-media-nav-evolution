@@ -65,6 +65,15 @@ COM2 receives no replies and the normal startup trace has not reached AppMain.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
 
+### Timer and storage checks
+
+The [interrupt tests](lab.md#interrupt-scheduling-and-mmc-status) reproduce
+RTC starvation under continuous COM2 and MMC load. Limit repeated peripheral
+interrupts and keep deferred USB requests eligible.
+DMA completion now preserves command ready until acknowledged. The lost
+status bit was reproduced in a synthetic transfer only. Compare the model
+with hardware timing if a passive trace becomes available.
+
 ## Lab update (2026-12-28)
 
 The guest TLB refill handler now services the mapped store after OEMInit.

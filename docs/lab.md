@@ -178,6 +178,30 @@ and [response layout](https://android.googlesource.com/kernel/common/+/f81cbfc4f
 The implementation covers the command sequence observed with 9.1.3.
 It does not emulate flash wear, provisioning, boot partitions or timing.
 
+### Interrupt scheduling and MMC status
+
+The board delivers one interrupt per timer opportunity. With RTC enabled,
+a repeated UART1, SD0 or DMA source yields to IRQ 84. A mixed burst can
+occupy up to three consecutive slots to keep short command and DMA
+sequences together. If a scheduled USB slot is taken by the clock,
+the board rechecks the pending USB request on the next tick.
+This is a lab scheduling policy. Hardware priority and timing are unknown.
+
+The firmware-free MIPS driver in `make -C lab check-board` sends 738 bytes
+in bursts of up to 16. Of the first 49 interrupts, the old board delivered
+47 UART and two RTC interrupts. The new board delivered 25 UART and 24 RTC
+interrupts, completing all 47 bursts within 99 ticks. A continuously asserted
+SD0 or DMA source could likewise displace every RTC interrupt. USB alone
+allowed 36 of 48 ticks through even before this change.
+
+The Linux [status definitions](https://codebrowser.dev/linux/linux/arch/mips/include/asm/mach-au1x00/au1100_mmc.h.html#164)
+give command ready and data done distinct bits. The [interrupt handler](https://codebrowser.dev/linux/linux/drivers/mmc/host/au1xmmc.c.html#814)
+tests command ready and writes the observed status back. The model preserves
+an unacknowledged command bit when the last descriptor completes. A synthetic
+test covers both acknowledgement orders. In a separate 9.1.3 services trace
+on the original model, none of 286 completed transfers still had command
+ready set. There is no evidence this race caused a guest startup failure.
+
 ### Trace the LG launcher
 
 Use the [internal storage image](#internal-storage) built from a trusted,

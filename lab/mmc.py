@@ -121,7 +121,7 @@ class MMC:
         if left > length:
             self.pending = (channel, source, offset + length, left - length)
         else:
-            self.status = DATA_DONE
+            self.status |= DATA_DONE
             self.pending = None
 
     def interrupt(self, cpu, enabled):

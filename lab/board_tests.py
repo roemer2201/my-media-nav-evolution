@@ -150,6 +150,45 @@ class BoardTests(unittest.TestCase):
                 self.cpu.emu_start(KSEG0 + 0x1000, 0, count=600_000)
                 self.assertGreaterEqual(ticks(), 95)
 
+    def test_com2_burst_shares_timer(self):
+        from desktop import DesktopBoard, GPIC
+        cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+        cpu.ctl_set_cpu_model(reg.UC_CPU_MIPS32_74KF)
+        cpu.mem_map(0, 0x100000)
+        cpu.mem_map(GPIC, 4096)
+        board = DesktopBoard(cpu, self.stop, None, None)
+        interrupts = []
+
+        def gpic(machine, access, addr, width, value, _):
+            board.interrupt(machine, access, addr, value)
+            if access == uc.UC_MEM_READ and addr == GPIC + 0x30:
+                interrupts.append(board.irq)
+                if len(interrupts) == 99:
+                    machine.emu_stop()
+
+        cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, gpic,
+                     begin=GPIC, end=GPIC + 0xff)
+        # t0 = GPIC, t1 = UART1, t2/t3 = UART/RTC masks, s0 = bytes left.
+        cpu.mem_write(0x1000, words(
+            0x3c08b020, 0x3c09b010, 0x35291000, 0x3c0a0002, 0x3c0b0010,
+            0x241002e2, 0x240c0002, 0xad2c0008, 0xad0a0040, 0xad0b0048,
+            0x1000ffff, 0))
+        cpu.mem_write(0x180, words(
+            0x8d1a0030, 0x241b0054, 0x135b000e, 0,  # RTC -> acknowledge
+            0x8d2c000c, 0x240d0010,                # clear IIR, burst of 16
+            0xad200004, 0x2610ffff, 0x12000005, 0x25adffff,
+            0x15a0fffb, 0, 0x10000002, 0,
+            0xad200008,                            # disable TX after last byte
+            0xad0a0020, 0x42000018,                # acknowledge UART1
+            0xad0b0028, 0x42000018))               # acknowledge RTC
+        cpu.reg_write(reg.UC_MIPS_REG_CP0_STATUS, 0x401)
+        cpu.emu_start(KSEG0 + 0x1000, 0, timeout=2_000_000, count=800_000)
+        self.assertEqual(len(interrupts), 99)
+        self.assertEqual(board.com2.sent, 738)
+        self.assertEqual(interrupts.count(17), 47)
+        self.assertGreaterEqual(interrupts[:49].count(84), 24)
+        self.assertGreaterEqual(interrupts[:49].count(17), 24)
+
     def test_com2_transmit_and_acknowledge(self):
         from uart import Transmitter, UART1
         self.cpu.mem_map(UART1, 4096)
