@@ -99,8 +99,12 @@ The host opens the source read-only and never mounts it.
   temporary disk space. The conversion allows up to 100,000 entries, files
   smaller than 4 GiB and a 30 GiB size estimate including directory overhead.
   Names invalid on FAT or ambiguous after version removal are rejected.
-  Audio CDs and UDF-only images are unsupported. The window opens after the
-  conversion, whose duration grows roughly with the square of the number of
+  Audio CDs and UDF-only images are unsupported. Before the window opens,
+  the terminal reports scanning, then the number of converted files and
+  directories out of the total. Progress goes to standard error at most
+  once per second between entries, plus start and completion. A single
+  large file can take longer. Use `--silent` to suppress progress. JSON
+  stays on standard output. Conversion time still grows roughly with the square of the number of
   files in a folder. On a test host, 400 small files took 4 seconds and 1,500
   took 49 seconds. Build an image as shown below for larger collections.
 - The player reads the same volume independently and decodes one MP3 of up to

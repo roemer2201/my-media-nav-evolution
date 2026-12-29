@@ -5,6 +5,7 @@ import re
 import stat
 import struct
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
@@ -62,7 +63,7 @@ class Disk:
         return data
 
 
-def convert_iso(source, target):
+def convert_iso(source, target, progress=None):
     """Project an ISO 9660/Joliet data disc into a private, disposable FAT32 image."""
     import pycdlib
     from fs.errors import FSError
@@ -73,6 +74,8 @@ def convert_iso(source, target):
     iso = pycdlib.PyCdlib()
     opened = False
     try:
+        if progress:
+            progress("Scanning ISO directory tree")
         iso.open_fp(source)
         opened = True
         name = "joliet_path" if iso.has_joliet() else "iso_path"
@@ -96,18 +99,27 @@ def convert_iso(source, target):
                     entries.append((folder, path, src))
         if not entries:
             raise ValueError("no ISO 9660 files or directories found")
+        total = len(entries)
+        if progress:
+            progress(f"Converting ISO to FAT32 (0/{total} entries)")
+        last = time.monotonic()
         target.touch(exist_ok=False)
         volume = PyFat()
         volume.mkfs(str(target), PyFat.FAT_TYPE_FAT32, size=(size + size // 32 + 511) & ~511,
                     label="MEDIANAV", volume_id=0x913)
         volume.close()
         with PyFatFS(str(target)) as fs:
-            for folder, path, src in entries:
+            for done, (folder, path, src) in enumerate(entries, 1):
                 if folder:
                     fs.makedir(path)
                 else:
                     with fs.openbin(path, "w") as stream:
                         iso.get_file_from_iso_fp(stream, **{name: src}, blocksize=1024 * 1024)
+                if progress and done < total and time.monotonic() - last >= 1:
+                    progress(f"Converting ISO to FAT32 ({done}/{total} entries)")
+                    last = time.monotonic()
+        if progress:
+            progress(f"Converted ISO to FAT32 ({total}/{total} entries)")
     except (pycdlib.pycdlibexception.PyCdlibException, FSError, PyFATException) as exc:
         raise ValueError(f"cannot convert data ISO to FAT32: {exc}") from exc
     finally:
@@ -116,7 +128,7 @@ def convert_iso(source, target):
 
 
 @contextmanager
-def open_disk(path):
+def open_disk(path, *, progress=None):
     if path is None:
         yield None
         return
@@ -126,7 +138,7 @@ def open_disk(path):
         if path.suffix.lower() == ".iso":
             with tempfile.TemporaryDirectory(prefix="medianav-usb-") as directory:
                 temp = Path(directory) / "stick.img"
-                convert_iso(source, temp)
+                convert_iso(source, temp, progress)
                 with temp.open("rb") as stream:
                     yield Disk(stream)
         else:

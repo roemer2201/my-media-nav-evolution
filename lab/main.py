@@ -99,7 +99,8 @@ def run(parser, args):
         else:
             nk = path.read_bytes()
         frames = []
-        with open_storage(args.storage) as storage, open_disk(args.usb) as disk:
+        progress = None if args.silent else report_progress
+        with open_storage(args.storage) as storage, open_disk(args.usb, progress=progress) as disk:
             if cmd in ("launcher", "services"):
                 return {"kernel": boot(nk, cmd, args.verbose, storage=storage)}
             view = None if args.output else Window(disk)
@@ -151,6 +152,10 @@ def run(parser, args):
     else:
         show(Display(data))
     return report
+
+
+def report_progress(message):
+    print(message, file=sys.stderr, flush=True)
 
 
 def main():

@@ -65,6 +65,12 @@ COM2 receives no replies and the normal startup trace has not reached AppMain.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
 
+### ISO conversion
+
+The [USB window startup](lab.md#usb-media-and-sound) now reports progress
+while preparing an ISO. The FAT writer still slows down in large directories.
+Keep the existing filename and size checks when optimizing it.
+
 ## Lab update (2026-12-28)
 
 The guest TLB refill handler now services the mapped store after OEMInit.
