@@ -385,7 +385,7 @@ class DesktopBoard(StartupBoard):
         if self.com4:
             info["com4"] = self.com4.report()
         if self.usb.stick:
-            stick = self.usb.stick
-            info["usb"] = {"configured": stick.configured, "sectors_read": stick.sectors_read,
-                           "sectors": stick.disk.sectors, "read_only": True}
+            info["usb"] = self.usb.stick.report()
+            if self.usb.hub:
+                info["usb_hub"] = self.usb.hub.report()
         return info

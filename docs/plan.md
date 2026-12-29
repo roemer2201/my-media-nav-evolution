@@ -50,12 +50,15 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Which MICOM messages follow the first boot status on real units?
 - What else does the navigation program require after it starts from Storage Card4?
 
-## USB hub probe (2026-12-29)
+## USB hub and two sticks (2026-12-30)
 
 The [class 9 experiment](lab.md#usb-hub-probe) reached a hub descriptor
 request in the 9.1.3 USB stack. The builder is in USBware.dll. The test
-stops there. Model hub and port state, periodic EHCI transfers and device
-address routing before attempting multiple devices.
+stops there. A separate [desktop hub](lab.md#two-high-speed-sticks-in-explorer)
+implements high-speed ports, address routing and periodic interrupt IN.
+Explorer opened distinct filesystems as `\MD` and `\MD2`. Keep LG services on
+one direct disk pending a separate guest test. Hotplug and full-speed
+devices remain outside the experiment.
 
 ## ISO conversion (2026-12-29)
 

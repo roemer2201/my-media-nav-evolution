@@ -2,6 +2,7 @@
 
 import struct
 
+from hub import Hub
 from media import SECTOR
 
 EHCI = 0x14020000
@@ -14,10 +15,18 @@ CONFIG = bytes.fromhex(
 
 
 class Stick:
-    def __init__(self, disk):
+    def __init__(self, disk, serial="09130001"):
         self.disk = disk
-        self.configured = False
+        self.serial = serial
         self.sectors_read = 0
+        self.reset()
+
+    def report(self):
+        return {"configured": self.configured, "sectors_read": self.sectors_read,
+                "sectors": self.disk.sectors, "read_only": True}
+
+    def reset(self):
+        self.configured = False
         self.sense = (0, 0)
         self.control = self.data = self.status = b""
         self.discard = self.fill = 0
@@ -28,7 +37,7 @@ class Stick:
         kind, request, value, index, length = struct.unpack("<BBHHH", packet)
         response = b""
         if kind == 0x80 and request == 6:
-            strings = ("", "Media Nav Lab", "Virtual USB", "09130001")
+            strings = ("", "Media Nav Lab", "Virtual USB", self.serial)
             if value == 0x100:
                 response = DEVICE
             elif value == 0x200:
@@ -155,7 +164,13 @@ def pages(td, length):
 
 class Host:
     def __init__(self, cpu, disk):
-        self.stick = Stick(disk) if disk else None
+        self.hub = None
+        self.periodic = self.frame = 0
+        if isinstance(disk, tuple):
+            self.hub = Hub([Stick(item, f"0913000{i}") for i, item in enumerate(disk, 1)])
+            self.stick = self.hub.children[0]
+        else:
+            self.stick = Stick(disk) if disk else None
         self.port = 0x1003 if disk else 0
         self.pending = 0
         self.cmd = 0
@@ -186,11 +201,17 @@ class Host:
                 self.pending &= ~value
             elif reg == 0x28:
                 self.enabled = value
+            elif reg == 0x2c:
+                self.frame = value & 0x3fff
+            elif reg == 0x34:
+                self.periodic = value & ~4095
             elif reg == 0x38:
                 self.head = value & ~31
             elif reg == 0x64 and self.stick:
                 self.port &= ~(value & 2)
                 if value & 0x100:
+                    if self.hub:
+                        self.hub.reset()
                     self.port = 0x1101
                 elif self.port & 0x100:
                     self.port = 0x1005
@@ -201,28 +222,49 @@ class Host:
         elif reg == 0x24:
             status = (self.cmd & 0x30) << 10 if self.cmd & 1 else 0x1000
             write32(cpu, addr, status | self.pending)
+        elif reg == 0x2c:
+            write32(cpu, addr, self.frame)
+        elif reg == 0x34:
+            write32(cpu, addr, self.periodic)
         elif reg == 0x10c4:
             write32(cpu, addr, 4 if self.pending & self.enabled else 0)
         elif reg in (0x408, 0x808):
             write32(cpu, addr, 0)
 
     def poll(self, cpu):
-        if not self.stick or self.cmd & 0x21 != 0x21 or not self.port & 4:
+        if not self.stick or not self.cmd & 1 or not self.port & 4:
             return
-        addr = self.head
+        if self.hub:
+            # One frame per poll. Only high-speed interrupt QHs are modeled.
+            self.frame = (self.frame + 8) & 0x3fff
+            if self.cmd & 0x10 and self.periodic:
+                size = 1024  # HCCPARAMS does not advertise programmable lists
+                if self.periodic > 0x10000000 - 4096:
+                    raise ValueError("invalid EHCI frame list")
+                entry = self.periodic + 4 * ((self.frame >> 3) % size)
+                link = read32(cpu, entry)
+                if not link & 1:
+                    self.schedule(cpu, link, True)
+        if self.cmd & 0x20:
+            self.schedule(cpu, self.head, False)
+
+    def schedule(self, cpu, link, periodic):
+        addr = link & ~31
         seen = set()
         while addr and addr not in seen:
             if len(seen) >= 64 or addr > 0x10000000 - 48:
                 raise ValueError("invalid EHCI queue")
             seen.add(addr)
+            if periodic and (link & 6) != 2:
+                raise ValueError(f"unsupported periodic EHCI entry {link:#x}")
             link, info, _, _, next_td, _, token = struct.unpack("<7I", cpu.mem_read(addr, 28))
             if not token & 0x40:
-                self.queue(cpu, addr, (info >> 8) & 15, next_td)
+                self.queue(cpu, addr, (info >> 8) & 15, next_td, info & 127)
             if link & 1:
                 return
             addr = link & ~31
 
-    def queue(self, cpu, addr, endpoint, pointer):
+    def queue(self, cpu, addr, endpoint, pointer, address=0):
         for _ in range(32):
             if pointer & 1:
                 return
@@ -236,7 +278,12 @@ class Host:
             pid = (token >> 8) & 3
             buffers = list(pages(td, size))
             data = b"" if pid == 1 else b"".join(cpu.mem_read(p, n) for p, n in buffers)
-            result = self.stick.transfer(endpoint, pid, data, size)
+            if self.hub:
+                result = self.hub.route(address, endpoint, pid, data, size)
+                if result is None:
+                    return
+            else:
+                result = self.stick.transfer(endpoint, pid, data, size)
             residue = size - len(result) if pid == 1 else 0
             for p, n in buffers:
                 if not result:

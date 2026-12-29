@@ -108,6 +108,8 @@ class Kernel:
             raise ValueError("unknown NK.bin SHA-256, refusing to execute as 9.1.3")
         if target not in ("boot", "boot-psc", "explore", "desktop", "launcher", "services"):
             raise ValueError("unknown kernel trace target")
+        if isinstance(disk, tuple) and target != "desktop":
+            raise ValueError("USB hub requires desktop")
         launcher = target in ("launcher", "services")
         if target != "services" and (micom is not None or capture_com2 is not None):
             raise ValueError("COM2 diagnostics require services")
