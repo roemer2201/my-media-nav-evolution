@@ -342,7 +342,35 @@ Use `--micom off --no-window` for the default headless control when both
 features are enabled in the environment. An unknown profile is rejected
 before any capture file is created.
 The optional window uses the same touch input and host controls as Explorer.
-USB media remain restricted to the Explorer profile. Escape closes the window.
+Escape closes the window. To connect a single read-only image on the
+synthetic boot path, select it before startup, for example
+
+```sh
+MEDIANAV_LAB_MICOM=boot MEDIANAV_LAB_WINDOW=1 MEDIANAV_LAB_USB="/path/to/music.iso" make -C lab services
+```
+
+With the same input and MMC, `--usb /path/to/music.img` also works headless.
+The [media and sound limits](#usb-media-and-sound) apply. The launcher,
+default services and ACK-only control still reject USB media. LG home
+recognition and guest USB reads are independent. Check `usb.configured`
+and `usb.sectors_read` for the latter.
+
+**Connection timing.** Explorer sees a stick at reset. In `services --micom boot`
+the guest sees an empty port until the verified MicomManager boot-status
+handler at 0x22eb8. The lab then connects the stick once and raises EHCI
+port change detect without clearing other pending events. This leaves both
+UARTs, RTC, MMC, touch and USB on the shared interrupt scheduler.
+
+**Local 9.1.3 results.** Connecting at reset worked with a small ISO and
+empty FAT32 volume. With a 400-file ISO, CE read 1210 sectors but then
+reported repeated alignment exceptions at 0xc0342820 in exfat.dll. The
+status handler was never observed and the guest missed the LG menu.
+The underlying cause is unknown. Deferring connection until the status
+handler let the same ISO reach the reference menu both headlessly and
+in an SDL dummy window at tick 147008. Both runs read 1210 sectors,
+acknowledged eight COM4 interrupts and logged no alignment exceptions.
+A separate FAT32 boot is covered by the optional board tests. The results
+do not establish LG media indexing, guest playback or arbitrary hotplug.
 
 Only the option `--capture-com2` saves raw guest TX, including the initial
 UpgradeManager traffic. It has no environment variable. After one `make` run

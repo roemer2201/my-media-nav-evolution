@@ -80,6 +80,21 @@ class KernelTests(unittest.TestCase):
                         with self.assertRaisesRegex(ValueError, "requires internal storage"):
                             Kernel(blob).trace(5000, target=target, **options)
 
+    def test_services_usb_only_for_synthetic_boot_with_storage(self):
+        from types import SimpleNamespace
+        failure = "[LAUNCHER] Launching failed. [0x00000002]"
+        blob = printer((failure + "\r\n").encode())
+        disk = SimpleNamespace(sectors=11)
+        with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()), patch("desktop.MMC"):
+            kernel = Kernel(blob)
+            for mode, storage in ((None, object()), ("ack", object()), ("boot", None)):
+                with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "requires internal storage"):
+                    kernel.trace(5000, target="services", storage=storage, micom=mode, disk=disk)
+            report = kernel.trace(5000, target="services", storage=object(), micom="boot", disk=disk)
+            self.assertEqual(report["stop"], failure)
+            self.assertFalse(report["os_booted"])
+            self.assertNotIn("usb", report)  # No status handler before startup failure.
+
     def test_serial_limit_spares_open_window(self):
         code = struct.pack("<5I", 0x3c08b010, 0x35082000, 0xad0a0004, 0x1000fffe, 0)  # sw in a loop
         blob = image(code.ljust(64, b"\0"))
@@ -308,9 +323,36 @@ class CommandTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("Traceback", result.stderr)
 
+    def test_services_usb_cli_and_window_share_the_selected_disk(self):
+        import io
+        import main
+        command = ["main.py", "services", "--input", __file__, "--storage", "internal.img", "-s"]
+        with patch.dict(os.environ, {"MEDIANAV_LAB_USB": "a.iso"}), patch("main.open_disk") as media, \
+                patch("main.open_storage"), patch("main.Window") as window, patch("main.boot") as boot, \
+                patch("sys.stderr", io.StringIO()):
+            with patch.object(sys, "argv", command + ["--micom", "ack"]), self.assertRaises(SystemExit) as err:
+                main.main()
+            self.assertEqual(err.exception.code, 2)
+            media.assert_not_called()
+            disk = media.return_value.__enter__.return_value
+            boot.return_value = {"stop": main.HOME}
+            command += ["--micom", "boot"]
+            with patch.object(sys, "argv", command):
+                main.main()
+            media.assert_called_once_with(Path("a.iso"), progress=None)
+            self.assertIs(boot.call_args.kwargs["disk"], disk)
+            window.assert_not_called()
+            with patch.object(sys, "argv", command + ["--usb", "b.img", "--window"]):
+                main.main()
+            media.assert_called_with(Path("b.img"), progress=None)
+            window.assert_called_once_with(disk)
+            self.assertIs(boot.call_args.kwargs["disk"], disk)
+            self.assertIs(boot.call_args.kwargs["view"], window.return_value)
+            window.return_value.close.assert_called_once_with()
+
     def test_launcher_requires_storage_and_excludes_usb_and_display(self):
         cases = (([], "requires --storage"),
-                 (["--storage", "disk.img", "--usb", "stick.img"], "--usb is for desktop only"),
+                 (["--storage", "disk.img", "--usb", "stick.img"], "--usb is for desktop or services --micom boot only"),
                  (["--output", "file.png"], "--output is for desktop"))
         for command in ("launcher", "services"):
             for options, message in cases:

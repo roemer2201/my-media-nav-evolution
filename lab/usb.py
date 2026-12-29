@@ -164,6 +164,14 @@ class Host:
             write32(cpu, ohci + 0x48, 0x201)
             write32(cpu, ohci + 0x34, 0x2edf)
 
+    def attach(self, disk):
+        """Signal a connection and port status change on the empty root port."""
+        if self.stick is not None:
+            raise ValueError("USB port already occupied")
+        self.stick = Stick(disk)
+        self.port = 0x1003  # power, connect status change, connected
+        self.pending |= 4  # USBSTS port change detect
+
     def access(self, cpu, addr, write, value):
         reg = addr - EHCI
         if write:

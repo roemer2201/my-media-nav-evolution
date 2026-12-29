@@ -110,7 +110,9 @@ class Kernel:
         launcher = target in ("launcher", "services")
         if target != "services" and (micom is not None or capture_com2 is not None):
             raise ValueError("COM2 diagnostics require services")
-        if launcher and (storage is None or disk is not None):
+        if launcher and storage is None:
+            raise ValueError(f"{target} requires internal storage")
+        if launcher and disk is not None and micom != "boot":
             raise ValueError(f"{target} requires internal storage and runs without USB")
         if launcher and micom != "boot" and (view is not None or capture is not None):
             raise ValueError("ULC display requires services --micom boot")

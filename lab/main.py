@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.5.1 (2026-12-29)
+Version: 1.6.0 (2026-12-29)
+1.6.0: Extend optional LG home experiments in the services profile.
 1.5.1: Validate synthetic profile defaults before opening any output files.
 1.5.0: Add optional synthetic MICOM input and private COM2 capture.
 1.4.0: Trace COM2 transmission and startup of the original MICOM manager.
@@ -89,8 +90,8 @@ def run(parser, args):
         parser.error("--window requires services --micom boot without --output")
     if args.output is not None and not home and cmd not in ("desktop", "build", "storage"):
         parser.error("--output is for desktop, storage, build or services --micom boot")
-    if args.usb is not None and cmd != "desktop":
-        parser.error("--usb is for desktop only")
+    if args.usb is not None and cmd != "desktop" and not (cmd == "services" and args.micom == "boot"):
+        parser.error("--usb is for desktop or services --micom boot only")
     if args.storage is not None and cmd not in ("desktop", "launcher", "services"):
         parser.error("--storage is for desktop, launcher and services only")
     if cmd in ("launcher", "services") and args.storage is None:
@@ -189,7 +190,7 @@ def main():
     parser.add_argument("--storage", type=Path, default=env("MEDIANAV_LAB_STORAGE"),
                         help="MEDIANAV_LAB_STORAGE: private MMC image (optional for desktop, required for launcher and services)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
-                        help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop)")
+                        help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop or services --micom boot)")
     parser.add_argument("--window", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_WINDOW") == "1",
                         help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot)")
     profiles = ("off", "ack", "boot")
