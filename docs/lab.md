@@ -372,6 +372,18 @@ acknowledged eight COM4 interrupts and logged no alignment exceptions.
 A separate FAT32 boot is covered by the optional board tests. The results
 do not establish LG media indexing, guest playback or arbitrary hotplug.
 
+**Touch limitation.** In two SDL dummy sessions a mouse press on Settings
+800 display refreshes after home and release seven refreshes later reached
+the touch driver. Without USB, Audio Settings was visible by refresh 1650.
+With the 400-file ISO, the frame at refresh 2250 still matched home. That
+run delivered interrupts 17, 27, 67, 75, 84, 89 and 90, including two touch
+samples and 4665 DMA interrupts. The small ISO gave the same visible result.
+Delaying attachment until COM4 returned or AppMain entered also did not
+restore this interaction in the sampled interval. The cause remains open.
+A separate no-touch run with the large ISO later showed the unanswered
+Authentication key prompt. Menu recognition alone does not prove that the
+guest is ready to act on a tap.
+
 Only the option `--capture-com2` saves raw guest TX, including the initial
 UpgradeManager traffic. It has no environment variable. After one `make` run
 has built the board, call the program directly from the repository root.

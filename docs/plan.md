@@ -94,7 +94,10 @@ The joint regression includes touch, both MMC sources and USB, with a
 separate sustained DMA run. The [LG boot test](lab.md#optional-micom-experiment)
 now connects a read-only stick when MicomManager handles boot status.
 Investigate the exfat.dll alignment error seen with a large ISO present
-at reset. LG media indexing and guest audio remain unverified.
+at reset. With a stick attached, two Settings touch samples reached the
+driver but the expected Audio Settings screen was absent at the comparison
+point. Investigate guest input readiness. Media indexing and guest audio
+remain unverified.
 Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.
