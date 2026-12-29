@@ -369,11 +369,26 @@ The underlying cause is unknown. Deferring connection until the status
 handler let the same ISO reach the reference menu both headlessly and
 in an SDL dummy window at tick 147008. Both runs read 1210 sectors,
 acknowledged eight COM4 interrupts and logged no alignment exceptions.
-The lab used reserved low bits of the later EHCI page pointers as an
-offset when these runs were made. A driver that leaves such bits set got
-misplaced data in transfers across pages. The model now masks them and
-honors C_Page. Whether USBware.dll sets these bits, and whether this
-explains the alignment or touch results, needs a repeated firmware run.
+
+**EHCI page control.** The [page walker](../lab/usb.py) starts at C_Page
+and uses the offset in pointer 0, ignoring reserved low bits in pointers
+1 to 4, as in [QEMU's ehci_init_transfer](https://qemu.googlesource.com/qemu/+/d5393e5a03103ba964ae5753a7ace3a65f6d77eb/hw/usb/hcd-ehci.c#1254).
+The synthetic regression checks both DMA directions across non-contiguous
+pages including untouched neighbors. For the firmware comparison, local
+counters inspected every active qTD processed, including zero-length stages.
+Each row gives the counts **per revision** on both `64a7e75` and `b568670`.
+
+| 400-file ISO in 9.1.3 | qTDs | Reserved bits set | Nonzero C_Page | Spanning pages | Result on both revisions |
+|---|---:|---:|---:|---:|---|
+| Connected at reset, headless control | 518 | 0 | 0 | 0 | 474 reports at 0xc0342820, serial output limit at tick 210810 |
+| Attached at boot status, Settings tap | 504 | 0 | 0 | 0 | Home at tick 147008, two touch samples, still home at refresh 2250 |
+
+The reset control used the same local experiment on both revisions, with
+the device present from controller initialization. Both read 1210 sectors.
+The Settings control without media on `b568670` showed Audio Settings by
+refresh 1650. The corrected DMA behavior could not affect these transfers
+and does not explain either symptom. The reset variant is not a CLI mode.
+
 A separate FAT32 boot is covered by the optional board tests. The results
 do not establish LG media indexing, guest playback or arbitrary hotplug.
 

@@ -94,7 +94,8 @@ The joint regression includes touch, both MMC sources and USB, with a
 separate sustained DMA run. The [LG boot test](lab.md#optional-micom-experiment)
 now connects a read-only stick when MicomManager handles boot status.
 Investigate the exfat.dll alignment error seen with a large ISO present
-at reset. With a stick attached, two Settings touch samples reached the
+at reset. Identical runs before and after the EHCI page fix ruled out
+reserved pointer bits and C_Page in this sample. With a stick attached, two Settings touch samples reached the
 driver but the expected Audio Settings screen was absent at the comparison
 point. Investigate guest input readiness. Media indexing and guest audio
 remain unverified.
