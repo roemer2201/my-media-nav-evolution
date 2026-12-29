@@ -79,8 +79,10 @@ used one synthetic acknowledgement and boot status, private volatile NOR,
 COM4 interrupts and an idle UART0. The boot-status handler, CreateProcessW
 return, AppMain entry and guest display have separate checks. Subsequent
 commands still time out. A simulated tap opened Audio Settings. The guest
-later displayed an Authentication key prompt. Its trigger and the physical
-MICOM response and timing are unknown. No credentials were supplied.
+later displayed an [Authentication key prompt](lab.md#authentication-key-prompt).
+A no-touch run traced timer 2 in MicomManager to the launch of CodeChecker.
+The reason for the authorization state and the physical MICOM response
+remain unknown. The prompt was left unanswered.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
 

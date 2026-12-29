@@ -471,6 +471,38 @@ MICOM would send this status after this poll, which other conditions can
 start AppMain, and which subsequent messages are required for normal use
 remain unknown. Bluetooth, GPS, tuner and guest audio are unverified.
 
+#### Authentication key prompt
+
+**Observation.** With 9.1.3, a fresh private MMC mapping and synthetic
+`--micom boot`, the LG menu appeared at board tick 146400. The display
+changed by 202400 and showed the Authentication key prompt at 204000.
+No touch samples were delivered. The final image matched the earlier
+run that opened Settings. Opening Settings is unnecessary to reproduce it.
+
+**Observed trigger.** Code-verified hooks on the running guest established
+this sequence. Addresses refer to MicomManager.exe unless specified.
+
+1. The startup call at 0x24828 entered 0x21fbc and took the deferred
+   path at 0x22018 to 0x1fd34. The alternative direct call at 0x22028
+   was not observed. At tick 93363 the call at 0x1fee4 requested
+   SetTimer with ID 2 and a 60000 ms interval. Board ticks count
+   interrupt opportunities, not milliseconds.
+2. At tick 178922 the timer dispatch at 0x29970 reached KillTimer for
+   ID 2 at 0x29b70 and called 0x222fc from 0x29b8c. The call at 0x22304
+   reached 0x21f30. This was the caller seen at runtime.
+3. At tick 179526 the launch wrapper at 0x1ea44 was called from 0x21f74
+   with the CodeChecker.exe path at 0x60708. The wrapper returned to
+   0x21f7c and CodeChecker.exe reached its PE entry at 0x1af28 at tick
+   179665. AppMain had earlier checked for a CodeChecker window at
+   0x1278cc and requested a separate timer at 0x1278e8. The observed
+   launch came from MicomManager.
+
+The evidence links the delayed program launch and the subsequent visible
+prompt in this lab run. It does not explain the underlying authorization
+state of a physical radio or establish that a specific missing MICOM
+response causes the prompt. No key was inspected, entered or guessed.
+The prompt was left in place.
+
 ### Headless boot and tests
 
 ```sh
