@@ -90,16 +90,22 @@ class StartupOrderTests(unittest.TestCase):
                     for pc, (address, _) in board.rom.items():
                         cpu.reg_read.return_value = address
                         board.entry(cpu, pc, 4, None)
-                elif event == "serial":
-                    board.com2.sent = board.com2.acknowledged = 1
+                elif event in ("sent", "ack", "serial"):
+                    board.com2.sent = int(event != "ack")
+                    board.com2.acknowledged = int(event != "sent")
                 else:
                     pc = next(pc for pc, (name, _) in programs.items() if name == event)
                     cpu.reg_read.return_value = 0x1000000 | pc & 4095
                     board.application(cpu, pc, 4, None)
+                if cpu.emu_stop.called:
+                    break
                 board.refresh(cpu)
-        while not board.stop and board.ticks <= STARTUP_TICKS:
+                if cpu.emu_stop.called:
+                    break
+        while not cpu.emu_stop.called and board.ticks <= STARTUP_TICKS:
             board.ticks += 32
             board.refresh(cpu)
+        cpu.emu_stop.assert_called_once_with()
         return board.stop
 
     def test_only_the_verified_sequence_succeeds(self):
@@ -110,10 +116,13 @@ class StartupOrderTests(unittest.TestCase):
                 ("services", ("rom", UPGRADE, "serial", MICOM), SERVICES),
                 ("services", (UPGRADE, "rom", "serial", MICOM), "incomplete ULC startup"),
                 ("services", ("rom", "serial", MICOM, UPGRADE), "incomplete COM2 or service startup"),
+                ("services", ("rom", "serial", MICOM), "incomplete COM2 or service startup"),
+                ("services", ("rom", UPGRADE, "sent", MICOM), "incomplete COM2 or service startup"),
+                ("services", ("rom", UPGRADE, "ack", MICOM), "incomplete COM2 or service startup"),
                 ("services", ("rom", UPGRADE, MICOM), "incomplete COM2 or service startup"),
                 ("services", ("rom", UPGRADE, "serial"), "ULC launcher startup limit")):
             with self.subTest(profile=profile, events=events):
-                self.assertEqual(self.play(profile, *events)[:1], [stop])
+                self.assertEqual(self.play(profile, *events), [stop])
 
 
 class FileTraceTests(unittest.TestCase):
