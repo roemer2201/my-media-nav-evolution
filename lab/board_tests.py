@@ -150,6 +150,19 @@ class BoardTests(unittest.TestCase):
                 self.cpu.emu_start(KSEG0 + 0x1000, 0, count=600_000)
                 self.assertGreaterEqual(ticks(), 95)
 
+    def test_com2_transmit_and_acknowledge(self):
+        from uart import Transmitter, UART1
+        self.cpu.mem_map(UART1, 4096)
+        serial = Transmitter(self.cpu)
+        # Send two bytes, enable TX interrupts, then read IIR twice and LSR.
+        self.cpu.mem_write(UART1 + 0x1c, words(0x60))
+        self.cpu.reg_write(reg.UC_MIPS_REG_T0, 0xb0101000)
+        self.execute(0x24090041, 0xad090004, 0xad090004, 0x24090007, 0xad090008,
+                     0x8d10000c, 0x8d11000c, 0x8d12001c)
+        self.assertEqual([self.cpu.reg_read(reg.UC_MIPS_REG_S0 + i) for i in range(3)], [2, 1, 0x60])
+        self.assertFalse(serial.pending)
+        self.assertEqual(serial.report(), {"tx_bytes": 2, "tx_interrupts_acknowledged": 1, "rx_bytes": 0})
+
     def test_timer_preserves_interrupted_code(self):
         # Mix t0, t1 and t3, count with ll/sc and use both branch delay slots.
         code = (0x01285821, 0x01695826, 0x01680019, 0x00004012, 0x00294a02, 0x25080003,
@@ -280,6 +293,40 @@ class BootTests(unittest.TestCase):
         self.assertEqual(report["applications"]["UpgradeManager.exe"]["entry"], "0x2be20")
         self.assertNotIn("bus_fault", report)
 
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
+    def test_full_startup_services(self):
+        from desktop import SERVICES
+        from storage import open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        with open_storage(Path(os.environ["MEDIANAV_LAB_TEST_STORAGE"])) as storage:
+            report = boot(nk, "services", False, storage=storage)
+            self.assertEqual(report["stop"], SERVICES)
+            # A second CE boot shares only the first boot's private card writes.
+            second = boot(nk, "services", False, storage=storage)
+        self.assertEqual(second["stop"], SERVICES)
+        apps = report["applications"]
+        self.assertLess(apps["UpgradeManager.exe"]["rtc_ticks"], apps["MicomManager.exe"]["rtc_ticks"])
+        self.assertIn("Start MicomManager", report["uart"])
+        self.assertGreater(report["com2"]["tx_bytes"], 9)
+        self.assertGreater(report["com2"]["tx_interrupts_acknowledged"], 1)
+        self.assertEqual(report["com2"]["rx_bytes"], 0)
+        self.assertGreater(report["micom_timeout_lines"], 0)
+        opens = {(item["program"], item["path"], item["access"]): item["opened"]
+                 for item in report["file_opens"]}
+        reopened = {item["path"]: item["opened"] for item in second["file_opens"]
+                    if item["program"] == "MicomManager.exe" and item["access"] == "read"}
+        for program in ("UpgradeManager.exe", "MicomManager.exe"):
+            self.assertTrue(opens[program, "COM2:", "read/write"])
+            self.assertFalse(opens[program, r"\Storage Card2\MgrSys.cfg", "read"])
+        for name in ("mgrmcm2.cfg", "mgrmcm2_backup.cfg"):
+            path = "\\Storage Card2\\" + name
+            self.assertFalse(opens["MicomManager.exe", path, "read"])
+            self.assertTrue(opens["MicomManager.exe", path, "write"])
+            self.assertTrue(reopened[path])
+        self.assertFalse(reopened[r"\Storage Card2\MgrSys.cfg"])
+        self.assertFalse(report["storage"]["persistent"])
+        self.assertNotIn("bus_fault", report)
+
     def test_ulc_missing_manager(self):
         from storage import build_storage, open_storage
         nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
@@ -390,10 +437,16 @@ class BootTests(unittest.TestCase):
         self.assertEqual(report["touch_samples"], 18)
         self.assertNotEqual(paths[0], paths[1])
         self.assertEqual(paths[0], paths[2], "Back did not return to the parent folder")
+        return report
 
     @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
     def test_appmain_and_back(self):
-        self.check_application("AppMain.exe", 412)
+        report = self.check_application("AppMain.exe", 412)
+        opens = {(item["path"], item["access"]): item["opened"] for item in report["file_opens"]
+                 if item["program"] == "AppMain.exe"}
+        for name in ("MgrSys.cfg", "Navi_Time.cfg", "AppBt_setting.cfg", "EcoDrive.cfg"):
+            self.assertFalse(opens["\\Storage Card2\\" + name, "read"])
+        self.assertTrue(opens[r"\Storage Card2\EcoDrive.cfg", "write"])
 
     @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
     def test_navigation_and_back(self):

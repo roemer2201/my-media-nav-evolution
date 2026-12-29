@@ -203,18 +203,67 @@ This test does not establish that the LG home screen works or that an update
 would succeed on hardware.
 
 The `kernel.applications` object records the first observed entry PC and
-guest clock tick for selected 9.1.3 programs. Both profiles check 128 bytes
+guest clock tick for selected 9.1.3 programs. The profiles check 128 bytes
 of code in the active physical page against the expected SHA-256 digest.
 Different CE processes can execute at the same virtual address. The digest
 identifies that code fragment only. It cannot verify a whole executable or
 tell whether the process stayed alive.
 
-In Explorer, opening `\Storage Card\System\AppMain.exe` reached `0x1356d4`.
-A separate trace saw file requests for `AppBt_setting.cfg` and `EcoDrive.cfg`
-on the initially empty Storage Card2. The serial log included
-`file open error 0x00000002` without identifying the file. The cause of the
-missing LG interface is still unknown. Explorer remained visible and its Back
-button returned to `\Storage Card`. This launch was separate from the ULC test.
+### Trace LG services
+
+Use the same trusted 9.1.3 kernel and the four-volume [internal image](#internal-storage).
+The following headless command runs beyond the launcher test with no USB
+device. Changes to the virtual card remain private to the session.
+
+```sh
+MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="${MMC}" make -C lab services
+```
+
+The first COM2 write previously stalled after nine bytes. With transmit
+interrupts enabled, UpgradeManager completes the write and starts
+`MicomManager.exe` at `0x53f44`. The test observes another 32,768 board
+ticks after entry. Exit status zero requires the launcher, UpgradeManager,
+MicomManager and COM2 transmit activity with an acknowledged interrupt.
+Check the JSON report for the remaining limitations.
+
+| Field under `kernel` | Observation with the unmodified update |
+|---|---|
+| `applications` | UpgradeManager followed by MicomManager. AppMain did not start during the observation period. |
+| `com2` | 738 bytes transmitted, 138 transmit interrupts acknowledged, zero bytes received. |
+| `micom_timeout_lines` | 134 serial log lines containing a MICOM command timeout. Retries can produce several lines per request. |
+| `file_opens` | Selected file and device open results for the original 9.1.3 programs. |
+
+These are observations from one image. Counts can vary. The [UART model](../lab/uart.py)
+discards transmitted data and has no physical serial connection. It raises
+the transmit-empty interrupt on UART1 through GPIC bank 0, bit 17, and
+acknowledges it on an interrupt identification register read. See the Linux
+[Au1300 register definitions](https://codebrowser.dev/linux/linux/arch/mips/include/asm/mach-au1x00/au1000.h.html)
+and [UART interrupt flags](https://codebrowser.dev/linux/linux/include/uapi/linux/serial_reg.h.html).
+No MICOM replies are synthesized. The LG home screen remains unverified.
+
+#### Configuration files and devices
+
+The [file trace](../lab/startup.py) matches the physical and virtual COREDLL
+`CreateFileW` addresses, known caller and string literal addresses, and
+the stack pointer at return. It records the first completed open at each
+selected site after the corresponding program entry. Names are labels for
+the original build. Modified executables can invalidate those labels.
+`opened` reports whether the call returned a handle. It says nothing about
+the validity of the contents or a later read or write.
+
+| Program | Observed with an initially empty Storage Card2 |
+|---|---|
+| UpgradeManager | Opened `COM2:`. Reads of `MgrSys.cfg` and `pwr_count.bin` could not open the files. |
+| MicomManager | Opened `COM2:` and `COM4:`. Could not open `stationlist.cfg`, `stationorder.cfg`, `DriveInfo.cfg`, `MgrSys.cfg` or `\Storage Card\System\ULC_DTC.tbl`. |
+| MicomManager | Created `mgrmcm2.cfg` and `mgrmcm2_backup.cfg` on Storage Card2, each 2,560 bytes. A second boot sharing the same private card opened both for reading. The timeout messages persisted. |
+| AppMain, launched separately in Explorer | Could not open `MgrSys.cfg`, `Navi_Time.cfg`, `AppBt_setting.cfg` or `EcoDrive.cfg` for reading. Then opened `EcoDrive.cfg` for writing. |
+
+Opening `\Storage Card\System\AppMain.exe` in Explorer reached `0x1356d4`.
+In the serial message `[error] 1543188 file open error 0x00000002`, the
+decimal number is the address `0x178c14` of the string
+`/Storage Card2/MgrSys.cfg`. AppMain takes its default settings path and
+continues to other files. The error alone does not explain the missing LG
+interface. Explorer remained responsive to Back.
 
 ### Headless boot and tests
 
@@ -234,8 +283,9 @@ the compiled C app. The ULC tests cover an empty card and, if available,
 `System/UpgradeManager.exe`. Allow a few minutes. The full LGU works here
 too with the reader set up.
 
-To reproduce the AppMain and navigation tests, supply the original four-volume
-image without additional files. These optional tests double-click fixed
+To reproduce the services, AppMain and navigation tests, supply the original
+four-volume image without additional files. The services test boots twice
+using one private card mapping. The Explorer tests double-click fixed
 positions in the known Explorer layout, verify the program entry, then press
 Back and compare the address bar with the original parent directory.
 Use only a trusted image built from the unmodified update.
