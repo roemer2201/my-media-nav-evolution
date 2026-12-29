@@ -108,7 +108,15 @@ RTC starvation under continuous COM2 and MMC load. Limit repeated peripheral
 interrupts and keep deferred USB requests eligible. Verify all nine-slot
 windows under contention for COM2. COM4 participates in the same scheduler.
 The joint regression includes touch, both MMC sources and USB, with a
-separate sustained DMA run. USB in the LG profile still needs a guest test.
+separate sustained DMA run. The [LG boot test](lab.md#optional-micom-experiment)
+connects a read-only stick when MicomManager handles boot status in
+both `boot` and `boot-poll`.
+Investigate the exfat.dll alignment error seen with a large ISO present
+at reset. Identical runs before and after the EHCI page fix ruled out
+reserved pointer bits and C_Page in this sample. With a stick attached, two Settings touch samples reached the
+driver but the expected Audio Settings screen was absent at the comparison
+point. Investigate guest input readiness. Media indexing and guest audio
+remain unverified.
 Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.

@@ -241,6 +241,44 @@ class UsbTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(pages([0, 0, 0, EHCI], 8))
 
+    def test_resumed_dma_preserves_neighboring_memory(self):
+        # C_Page selects pointer 1. Its low bits and those of pointer 2
+        # must not shift either side of the transfer.
+        cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+        cpu.mem_map(0, 0x9000)
+        cpu.mem_map(EHCI, 0x1000)
+        host = Host(cpu, FakeDisk())
+        payload = b"abcdefgh"
+        for pid in (1, 0):
+            with self.subTest(pid=pid):
+                cpu.mem_write(0x3000, b"!" * 0x6000)
+                token = (len(payload) << 16) | (1 << 12) | (pid << 8) | 0x80
+                cpu.mem_write(0x2000, struct.pack("<8I", 1, 1, token, 0x3ffc, 0x6123, 0x4756, 0, 0))
+                host.stick.transfer = Mock(return_value=payload if pid else b"")
+                if not pid:
+                    cpu.mem_write(0x6ffc, payload[:4])
+                    cpu.mem_write(0x4000, payload[4:])
+                host.queue(cpu, 0x1000, 1 if pid else 2, 0x2000)
+                host.stick.transfer.assert_called_once_with(1 if pid else 2, pid, b"" if pid else payload, 8)
+                expected = bytearray(b"!" * 0x6000)
+                expected[0x3ffc:0x4000] = payload[:4]
+                expected[0x1000:0x1004] = payload[4:]
+                self.assertEqual(bytes(cpu.mem_read(0x3000, 0x6000)), bytes(expected))
+                self.assertFalse(read32(cpu, 0x2008) & 128)
+
+    def test_dma_page_list(self):
+        pointers = [0x20234, 0x41234, 0x32fff, 0x50001, 0x60abc]
+        spans = [(0x20234, 0xdcc), (0x41000, 4096), (0x32000, 4096), (0x50000, 4096), (0x60000, 4096)]
+        # Reserved bits in the later pointers are no offset.
+        self.assertEqual(list(pages([0, 0, 0, *pointers], 0xdcc + 4 * 4096)), spans)
+        self.assertEqual(list(pages([0, 0, 0, *pointers], 0xdcc + 5)), [spans[0], (0x41000, 5)])
+        self.assertEqual(list(pages([0, 0, 0, *pointers], 0)), [])
+        # C_Page 2 starts at the third pointer with the offset of the first.
+        self.assertEqual(list(pages([0, 0, 2 << 12, *pointers], 4096)), [(0x32234, 0xdcc), (0x50000, 0x234)])
+        for token, length in ((0, 0xdcd + 4 * 4096), (4 << 12, 4096), (5 << 12, 1)):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, "incomplete"):
+                list(pages([0, 0, token, *pointers], length))
+
 
 class WindowTests(unittest.TestCase):
     @patch.object(pg, "mixer")

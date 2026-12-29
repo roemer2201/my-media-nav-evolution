@@ -372,6 +372,38 @@ class HomeTests(unittest.TestCase):
                     main.main()
                 self.assertEqual(result.exception.code, 2)
 
+    def test_usb_attach_requires_verified_status_and_preserves_pending_irqs(self):
+        from types import SimpleNamespace
+        disk = SimpleNamespace(sectors=11)
+        board = DesktopBoard(self.cpu, [], disk, None, profile="services")
+        board.enable_micom(self.cpu, "boot")
+        self.cpu.reg_read.return_value = 0x1eb8
+        pc = 0x22eb8
+        digest = hashlib.sha256(bytes(128)).hexdigest()
+        with patch.dict(SITES, {pc: ("boot_status", digest)}):
+            self.cpu.mem_read.return_value = bytes(128)
+            board.manager_site(self.cpu, pc, 4, None)
+            self.assertIsNone(board.usb.stick)
+            board.com2.peer = board.micom
+            self.cpu.mem_read.return_value = bytes(127) + b"x"
+            board.manager_site(self.cpu, pc, 4, None)
+            self.assertIsNone(board.usb.stick)
+            self.assertEqual(board.usb.port, 0)
+            self.cpu.mem_read.return_value = bytes(128)
+            board.usb.pending = 1
+            board.manager_site(self.cpu, pc, 4, None)
+            self.assertEqual(board.usb.pending, 5)
+            self.assertEqual(board.usb.port, 0x1003)
+            self.assertIs(board.usb.stick.disk, disk)
+            self.assertTrue(board.report()["usb"]["read_only"])
+            board.usb.pending = 0
+            board.manager_site(self.cpu, pc, 4, None)
+            self.assertEqual(board.usb.pending, 0)
+            with self.assertRaisesRegex(ValueError, "occupied"):
+                board.usb.attach(disk)
+        desktop = DesktopBoard(self.cpu, [], disk, None)
+        self.assertIs(desktop.usb.stick.disk, disk)
+
     def test_environment_selects_the_profile_for_make(self):
         command = ["main.py", "services", "--input", __file__, "--storage", "dummy", "-s"]
         with patch("main.open_storage"), patch("main.boot", return_value={"stop": HOME}) as boot, \

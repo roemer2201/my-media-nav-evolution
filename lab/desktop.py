@@ -115,7 +115,10 @@ class DesktopBoard(StartupBoard):
         cpu.mem_map(VIDEO, 0x2800000, rw)  # LCD, MAE, ITE
         cpu.mem_map(0x37800000, 0x8800000, rw)  # EXT pool
         write32(cpu, LCD + 0x48, 4)  # shutdown complete before panel re-init
-        self.usb = Host(cpu, disk)
+        # In ULC, plug the stick in after the guest reaches boot status.
+        # Explorer continues to see it from the first controller reset.
+        self.pending_disk = disk if self.services else None
+        self.usb = Host(cpu, None if self.services else disk)
         self.com2 = Transmitter(cpu)
         self.com4 = None
         self.micom = None
@@ -159,6 +162,9 @@ class DesktopBoard(StartupBoard):
         if name == "appmain_return":
             site["result"] = cpu.reg_read(UC_MIPS_REG_V0)
         self.checkpoints[name] = site
+        if name == "boot_status" and self.pending_disk is not None:
+            self.usb.attach(self.pending_disk)
+            self.pending_disk = None
 
     def run_interactive(self, cpu, entry, budget, stall_seconds=30):
         """Stop an unresponsive guest even when it no longer polls the window."""

@@ -371,7 +371,68 @@ Use `--micom off --no-window` for the default headless control when both
 features are enabled in the environment. An unknown profile is rejected
 before any capture file is created.
 The optional window uses the same touch input and host controls as Explorer.
-USB media remain restricted to the Explorer profile. Escape closes the window.
+Escape closes the window. To connect a single read-only image on the
+synthetic boot path, select it before startup, for example
+
+```sh
+MEDIANAV_LAB_MICOM=boot MEDIANAV_LAB_WINDOW=1 MEDIANAV_LAB_USB="/path/to/music.iso" make -C lab services
+```
+
+Both `services --micom boot` and `services --micom boot-poll` accept USB.
+With the same input and MMC, `--usb /path/to/music.img` also works headless.
+The [media and sound limits](#usb-media-and-sound) apply. The launcher,
+default services and ACK-only control still reject USB media. LG home
+recognition and guest USB reads are independent. Check `usb.configured`
+and `usb.sectors_read` for the latter.
+
+**Connection timing.** Explorer sees a stick at reset. In both LG boot profiles
+the guest sees an empty port until the verified MicomManager boot-status
+handler at 0x22eb8. The lab then connects the stick once and raises EHCI
+port change detect without clearing other pending events. This leaves both
+UARTs, RTC, MMC, touch and USB on the shared interrupt scheduler.
+
+**Local 9.1.3 results.** Connecting at reset worked with a small ISO and
+empty FAT32 volume. With a 400-file ISO, CE read 1210 sectors but then
+reported repeated alignment exceptions at 0xc0342820 in exfat.dll. The
+status handler was never observed and the guest missed the LG menu.
+The underlying cause is unknown. Deferring connection until the status
+handler let the same ISO reach the reference menu both headlessly and
+in an SDL dummy window at tick 147008. Both runs read 1210 sectors,
+acknowledged eight COM4 interrupts and logged no alignment exceptions.
+
+**EHCI page control.** The [page walker](../lab/usb.py) starts at C_Page
+and uses the offset in pointer 0, ignoring reserved low bits in pointers
+1 to 4, as in [QEMU's ehci_init_transfer](https://qemu.googlesource.com/qemu/+/d5393e5a03103ba964ae5753a7ace3a65f6d77eb/hw/usb/hcd-ehci.c#1254).
+The synthetic regression checks both DMA directions across non-contiguous
+pages including untouched neighbors. For the firmware comparison, local
+counters inspected every active qTD processed, including zero-length stages.
+Each row gives the counts **per revision** on both `64a7e75` and `b568670`.
+
+| 400-file ISO in 9.1.3 | qTDs | Reserved bits set | Nonzero C_Page | Spanning pages | Result on both revisions |
+|---|---:|---:|---:|---:|---|
+| Connected at reset, headless control | 518 | 0 | 0 | 0 | 474 reports at 0xc0342820, serial output limit at tick 210810 |
+| Attached at boot status, Settings tap | 504 | 0 | 0 | 0 | Home at tick 147008, two touch samples, still home at refresh 2250 |
+
+The reset control used the same local experiment on both revisions, with
+the device present from controller initialization. Both read 1210 sectors.
+The Settings control without media on `b568670` showed Audio Settings by
+refresh 1650. The corrected DMA behavior could not affect these transfers
+and does not explain either symptom. The reset variant is not a CLI mode.
+
+A separate FAT32 boot is covered by the optional board tests. The results
+do not establish LG media indexing, guest playback or arbitrary hotplug.
+
+**Touch limitation.** In two SDL dummy sessions a mouse press on Settings
+800 display refreshes after home and release seven refreshes later reached
+the touch driver. Without USB, Audio Settings was visible by refresh 1650.
+With the 400-file ISO, the frame at refresh 2250 still matched home. That
+run delivered interrupts 17, 27, 67, 75, 84, 89 and 90, including two touch
+samples and 4665 DMA interrupts. The small ISO gave the same visible result.
+Delaying attachment until COM4 returned or AppMain entered also did not
+restore this interaction in the sampled interval. The cause remains open.
+A separate no-touch run with the large ISO later showed the unanswered
+Authentication key prompt. Menu recognition alone does not prove that the
+guest is ready to act on a tap.
 
 Only the option `--capture-com2` saves raw guest TX, including the initial
 UpgradeManager traffic. It has no environment variable. After one `make` run

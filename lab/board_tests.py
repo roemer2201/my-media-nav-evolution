@@ -467,6 +467,33 @@ class BootTests(unittest.TestCase):
         self.assertEqual(len(frames), 1)
         self.assertTrue(has_home(frames[0]))
 
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
+    def test_lg_home_with_read_only_usb(self):
+        from desktop import HOME, has_home
+        from media import open_disk
+        from pyfatfs.PyFat import PyFat
+        from storage import open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        frames = []
+        with tempfile.TemporaryDirectory() as work:
+            usb = Path(work) / "stick.img"
+            usb.touch()
+            fat = PyFat()
+            fat.mkfs(str(usb), 32, size=64 << 20)
+            fat.close()
+            with open_storage(Path(os.environ["MEDIANAV_LAB_TEST_STORAGE"])) as storage, open_disk(usb) as disk:
+                report = boot(nk, "services", False, disk=disk, storage=storage,
+                              micom="boot", capture=frames.append)
+        self.assertEqual(report["stop"], HOME)
+        self.assertEqual(len(frames), 1)
+        self.assertTrue(has_home(frames[0]))
+        self.assertTrue(report["usb"]["configured"])
+        self.assertTrue(report["usb"]["read_only"])
+        self.assertGreater(report["usb"]["sectors_read"], 0)
+        self.assertGreater(report["com4"]["tx_interrupts_acknowledged"], 0)
+        self.assertFalse(report["storage"]["persistent"])
+        self.assertNotIn("bus_fault", report)
+
     def test_ulc_missing_manager(self):
         from storage import build_storage, open_storage
         nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
