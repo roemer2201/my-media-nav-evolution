@@ -184,9 +184,12 @@ def main():
                         help="MEDIANAV_LAB_STORAGE: private MMC image (optional for desktop, required for launcher and services)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop)")
-    parser.add_argument("--window", action="store_true", help="open the LG touch window (services --micom boot)")
+    parser.add_argument("--window", action="store_true", default=env("MEDIANAV_LAB_WINDOW") == "1",
+                        help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot)")
+    parser.add_argument("--micom", choices=("ack", "boot"), default=env("MEDIANAV_LAB_MICOM") or None,
+                        help="MEDIANAV_LAB_MICOM: synthetic startup input (services only, default off)")
+    # Recording needs the switch on every run. Never enable it through the environment.
     parser.add_argument("--capture-com2", type=Path, help="save raw guest TX to a new private file (services only)")
-    parser.add_argument("--micom", choices=("ack", "boot"), help="synthetic startup input (services only, default off)")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("-s", "--silent", action="store_true", help="errors only (MEDIANAV_LAB_SILENT=1)")
     group.add_argument("-v", "--verbose", action="store_true", help="include hashes (MEDIANAV_LAB_VERBOSE=1)")

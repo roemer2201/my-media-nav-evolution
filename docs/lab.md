@@ -268,25 +268,32 @@ interface. Explorer remained responsive to Back.
 
 ### Optional MICOM experiment
 
-By default `services` has no peer. Use the private board build from the
-[services test](#trace-lg-services). From the repository root, run
+By default `services` has no peer. From the repository root, use the same
+inputs as the [services test](#trace-lg-services) and run
 
 ```sh
-cd lab
-export LIBUNICORN_PATH="$PWD/.venv/board"
-export MEDIANAV_LAB_INPUT="$ROOT/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="$MMC"
-.venv/bin/python -I main.py services --micom ack
-.venv/bin/python -I main.py services --micom boot --output "$HOME/medianav-home.png"
-.venv/bin/python -I main.py services --micom boot --window
+export MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="${MMC}"
+MEDIANAV_LAB_MICOM=ack make -C lab services
+MEDIANAV_LAB_MICOM=boot MEDIANAV_LAB_OUTPUT="${HOME}/medianav-home.png" make -C lab services
+MEDIANAV_LAB_MICOM=boot MEDIANAV_LAB_WINDOW=1 make -C lab services
 ```
 
-Choose an existing private directory and a new filename. Omit both
-`--output` and `--window` to check the display headlessly without saving it.
+Choose an existing private directory and a new filename. Omit both the
+output and the window to check the display headlessly without saving it.
+The options `--micom`, `--output` and `--window` override these variables.
 The optional window uses the same touch input and host controls as Explorer.
 USB media remain restricted to the Explorer profile. Escape closes the window.
 
-Only `--capture-com2 /new/private/path/trace.com2` saves raw guest TX,
-including the initial UpgradeManager traffic. It opens a new file exclusively
+Only the option `--capture-com2` saves raw guest TX, including the initial
+UpgradeManager traffic. It has no environment variable. After one `make` run
+has built the board, call the program directly from the repository root.
+
+```sh
+LIBUNICORN_PATH="${PWD}/lab/.venv/board" lab/.venv/bin/python -I lab/main.py services \
+  --micom boot --capture-com2 "/new/private/path/trace.com2"
+```
+
+It opens a new file exclusively
 with owner-only permissions. Keep it outside the repository. No input from
 a host serial device or recording is supported. A stopped boot can leave
 a partial capture. The JSON contains counters and the separate CE console.

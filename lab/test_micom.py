@@ -311,6 +311,28 @@ class HomeTests(unittest.TestCase):
                     main.main()
                 self.assertEqual(result.exception.code, 2)
 
+    def test_environment_selects_the_profile_for_make(self):
+        command = ["main.py", "services", "--input", __file__, "--storage", "dummy", "-s"]
+        with patch("main.open_storage"), patch("main.boot", return_value={"stop": HOME}) as boot, \
+                patch("main.Window") as window, patch("sys.stderr", io.StringIO()) as errors, \
+                patch.object(sys, "argv", command):
+            with patch.dict(os.environ, {"MEDIANAV_LAB_MICOM": "boot", "MEDIANAV_LAB_WINDOW": "1",
+                                         "MEDIANAV_LAB_CAPTURE_COM2": "unused.com2"}):
+                main.main()
+            self.assertEqual(boot.call_args.kwargs["micom"], "boot")
+            self.assertIs(boot.call_args.kwargs["view"], window.return_value)
+            self.assertIsNone(boot.call_args.kwargs["capture_com2"])
+            for values in ({"MEDIANAV_LAB_WINDOW": "1"}, {"MEDIANAV_LAB_MICOM": "ack", "MEDIANAV_LAB_WINDOW": "1"}):
+                with patch.dict(os.environ, values), self.assertRaises(SystemExit) as result:
+                    main.main()
+                self.assertEqual(result.exception.code, 2)
+            self.assertIn("--window requires services --micom boot", errors.getvalue())
+            boot.return_value = {"stop": main.SERVICES}
+            with patch.dict(os.environ, {"MEDIANAV_LAB_MICOM": "", "MEDIANAV_LAB_WINDOW": "0"}):
+                main.main()
+            self.assertIsNone(boot.call_args.kwargs["micom"])
+            self.assertIsNone(boot.call_args.kwargs["view"])
+
     def test_cli_window_forwards_the_view_and_closes_it(self):
         command = ["main.py", "services", "--input", __file__, "--storage", "dummy",
                    "--micom", "boot", "--window", "-s"]
