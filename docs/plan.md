@@ -63,6 +63,9 @@ The manager creates its own configuration and backup on an empty Storage
 Card2. Both files reopen on a second boot in the same private session.
 By default COM2 receives no replies and AppMain is absent at the test deadline.
 
+The make targets accept an explicit MICOM profile and a window setting.
+Raw COM2 recording still requires the command-line option for each run.
+
 The [optional MICOM experiment](lab.md#optional-micom-experiment) reached
 the English six-tile LG home screen via ULC without launching AppMain from
 Explorer. Acknowledgements alone did not reach AppMain. The successful run

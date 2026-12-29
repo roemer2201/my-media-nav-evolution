@@ -281,6 +281,9 @@ MEDIANAV_LAB_MICOM=boot MEDIANAV_LAB_WINDOW=1 make -C lab services
 Choose an existing private directory and a new filename. Omit both the
 output and the window to check the display headlessly without saving it.
 The options `--micom`, `--output` and `--window` override these variables.
+Use `--micom off --no-window` for the default headless control when both
+features are enabled in the environment. An unknown profile is rejected
+before any capture file is created.
 The optional window uses the same touch input and host controls as Explorer.
 USB media remain restricted to the Explorer profile. Escape closes the window.
 

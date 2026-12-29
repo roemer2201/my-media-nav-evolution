@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.5.0 (2026-12-29)
+Version: 1.5.1 (2026-12-29)
+1.5.1: Validate synthetic profile defaults before opening any output files.
 1.5.0: Add optional synthetic MICOM input and private COM2 capture.
 1.4.0: Trace COM2 transmission and startup of the original MICOM manager.
 1.3.0: Trace ULC startup and identify selected CE application entry points.
@@ -184,9 +185,10 @@ def main():
                         help="MEDIANAV_LAB_STORAGE: private MMC image (optional for desktop, required for launcher and services)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop)")
-    parser.add_argument("--window", action="store_true", default=env("MEDIANAV_LAB_WINDOW") == "1",
+    parser.add_argument("--window", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_WINDOW") == "1",
                         help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot)")
-    parser.add_argument("--micom", choices=("ack", "boot"), default=env("MEDIANAV_LAB_MICOM") or None,
+    profiles = ("off", "ack", "boot")
+    parser.add_argument("--micom", choices=profiles, default=env("MEDIANAV_LAB_MICOM") or "off",
                         help="MEDIANAV_LAB_MICOM: synthetic startup input (services only, default off)")
     # Recording needs the switch on every run. Never enable it through the environment.
     parser.add_argument("--capture-com2", type=Path, help="save raw guest TX to a new private file (services only)")
@@ -194,6 +196,11 @@ def main():
     group.add_argument("-s", "--silent", action="store_true", help="errors only (MEDIANAV_LAB_SILENT=1)")
     group.add_argument("-v", "--verbose", action="store_true", help="include hashes (MEDIANAV_LAB_VERBOSE=1)")
     args = parser.parse_args()
+    # argparse does not apply choices to defaults supplied by the environment.
+    if args.micom not in profiles:
+        parser.error("MEDIANAV_LAB_MICOM must be off, ack or boot")
+    if args.micom == "off":
+        args.micom = None
     if not (args.silent or args.verbose):
         args.silent = env("MEDIANAV_LAB_SILENT") == "1"
         args.verbose = env("MEDIANAV_LAB_VERBOSE") == "1"

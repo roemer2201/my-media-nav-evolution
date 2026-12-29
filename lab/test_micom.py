@@ -333,6 +333,30 @@ class HomeTests(unittest.TestCase):
             self.assertIsNone(boot.call_args.kwargs["micom"])
             self.assertIsNone(boot.call_args.kwargs["view"])
 
+    def test_bad_profile_cannot_create_a_capture_or_start_the_guest(self):
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work) / "trace.com2"
+            command = ["main.py", "services", "--input", __file__, "--storage", "dummy",
+                       "--capture-com2", str(output), "-s"]
+            with patch.dict(os.environ, {"MEDIANAV_LAB_MICOM": "booot"}), \
+                    patch.object(sys, "argv", command), patch("main.open_storage"), \
+                    patch("main.boot", return_value={"stop": main.SERVICES}) as boot, \
+                    patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as result:
+                main.main()
+            self.assertEqual(result.exception.code, 2)
+            boot.assert_not_called()
+            self.assertFalse(output.exists())
+
+    def test_explicit_options_can_disable_environment_defaults(self):
+        command = ["main.py", "services", "--input", __file__, "--storage", "dummy", "-s",
+                   "--no-window", "--micom", "off"]
+        with patch.dict(os.environ, {"MEDIANAV_LAB_MICOM": "boot", "MEDIANAV_LAB_WINDOW": "1"}), \
+                patch.object(sys, "argv", command), patch("main.open_storage"), \
+                patch("main.boot", return_value={"stop": main.SERVICES}) as boot:
+            main.main()
+        self.assertIsNone(boot.call_args.kwargs["micom"])
+        self.assertIsNone(boot.call_args.kwargs["view"])
+
     def test_cli_window_forwards_the_view_and_closes_it(self):
         command = ["main.py", "services", "--input", __file__, "--storage", "dummy",
                    "--micom", "boot", "--window", "-s"]
