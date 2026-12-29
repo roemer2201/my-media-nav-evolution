@@ -10,6 +10,8 @@ from unicorn.mips_const import UC_MIPS_REG_ENDING
 
 from board import StartupBoard
 from mmc import MMC, SD, TX, RX
+from startup import StartupFiles
+from uart import IRQ as UART_IRQ, Transmitter
 from usb import EHCI, Host, read32, write32
 
 GPIC, SYS, LCD, VIDEO = 0x10200000, 0x10900000, 0x15000000, 0x30000000
@@ -19,6 +21,8 @@ PERIOD = 6000
 STARTUP_TICKS = 240000  # about the instruction budget of a headless boot
 DESKTOP = "Windows CE Explorer desktop rendered"
 LAUNCHER = "ULC launcher reached the UpgradeManager.exe entry point"
+SERVICES = "ULC startup reached MicomManager.exe and serviced COM2 transmission"
+OBSERVE_TICKS = 32768
 DISPLAY_ENTRIES = {
     # Verify both addresses. Several user processes share the same virtual PCs.
     0xc0224f60: (0x3b5f60, "gwes.dll"),
@@ -56,16 +60,18 @@ def has_logo(pixels):
 class DesktopBoard(StartupBoard):
     """Boot a pinned CE profile. All physical devices stay disconnected."""
 
-    def __init__(self, cpu, stop, disk, view, storage=None, *, launcher=False):
+    def __init__(self, cpu, stop, disk, view, storage=None, *, profile="desktop"):
         super().__init__(cpu, stop)
-        self.launcher = launcher
-        self.rom = LAUNCHER_ENTRIES if launcher else EXPLORER_ENTRIES
+        self.services = profile == "services"
+        self.launcher = profile == "launcher" or self.services
+        self.rom = LAUNCHER_ENTRIES if self.launcher else EXPLORER_ENTRIES
         self.applications = {}
         self.view = view
         self.entries = set()
         self.buttons = deque()
         self.sample = None
         self.enabled_irqs = 0
+        self.bank0 = 0
         self.irq = None
         self.frame = None
         self.started = None
@@ -87,16 +93,19 @@ class DesktopBoard(StartupBoard):
         cpu.mem_map(0x37800000, 0x8800000, rw)  # EXT pool
         write32(cpu, LCD + 0x48, 4)  # shutdown complete before panel re-init
         self.usb = Host(cpu, disk)
+        self.com2 = Transmitter(cpu)
         self.mmc = MMC(storage) if storage is not None else None
         # 9.1.3 reads bRunExplorer from the bootloader's argument block.
         # This is RAM below the image, never a change to the NK records.
-        cpu.mem_write(0xffc94, b"\x00\x00" if launcher else b"\x01\x00")
+        cpu.mem_write(0xffc94, b"\x00\x00" if self.launcher else b"\x01\x00")
         cpu.hook_add(uc.UC_HOOK_CODE, self.touch, begin=0xc07b24dc, end=0xc07b24dc)
         for pc in self.rom:
             cpu.hook_add(uc.UC_HOOK_CODE, self.entry, begin=pc, end=pc)
+        self.files = None
         if storage is not None or disk is not None:
             for pc in APPLICATIONS:
                 cpu.hook_add(uc.UC_HOOK_CODE, self.application, begin=pc, end=pc)
+            self.files = StartupFiles(cpu, PC_PHYS, self.applications)
         cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, self.devices,
                      begin=0x10600000, end=0x14021fff)
 
@@ -144,6 +153,8 @@ class DesktopBoard(StartupBoard):
         self.applications[name] = {"entry": hex(pc), "rtc_ticks": self.ticks}
         if self.launcher and name == "UpgradeManager.exe":
             ready = len(self.entries) == len(self.rom)
+            if ready and self.services:
+                return
             self.stop.append(LAUNCHER if ready else "incomplete ULC startup")
             cpu.emu_stop()
 
@@ -170,15 +181,23 @@ class DesktopBoard(StartupBoard):
                 write32(cpu, addr, 1)  # DMA channel halted
 
     def interrupt(self, cpu, access, addr, value):
-        """Share IP2 across RTC, touch, USB, SD0 and descriptor DMA."""
+        """Share IP2 across RTC, UART1, touch, USB, SD0 and descriptor DMA."""
         offset = addr - GPIC
         if access == uc.UC_MEM_WRITE:
-            if offset == 0x48:
+            if offset == 0x40:
+                self.bank0 |= value
+            elif offset == 0x50:
+                self.bank0 &= ~value
+            elif offset == 0x48:
                 self.enabled_irqs |= value
             elif offset == 0x58:
                 self.enabled_irqs &= ~value
-            if ((offset in (0x48, 0x58) and value & (1 << 20))
-                    or (offset in (0x28, 0x58) and self.irq and value & (1 << (self.irq - 64)))):
+            # Each mask and pending register spans four 32-bit banks.
+            ack = False
+            if self.irq is not None:
+                bank, bit = divmod(self.irq, 32)
+                ack = offset in (0x20 + 4 * bank, 0x50 + 4 * bank) and value & (1 << bit)
+            if ack or (offset in (0x48, 0x58) and value & (1 << 20)):
                 cpu.reg_write(TICKS, PERIOD if self.enabled_irqs & (1 << 20) else 0)
                 self.irq = None
         elif offset == 8:
@@ -199,6 +218,8 @@ class DesktopBoard(StartupBoard):
                 self.irq = 90
             else:
                 self.irq = self.mmc.interrupt(cpu, self.enabled_irqs) if self.mmc else 84
+                if self.irq == 84 and self.bank0 & (1 << UART_IRQ) and self.com2.pending:
+                    self.irq = UART_IRQ
             write32(cpu, addr, self.irq)
 
     def touch(self, cpu, pc, width, _):
@@ -217,7 +238,16 @@ class DesktopBoard(StartupBoard):
 
     def refresh(self, cpu):
         if self.launcher:
-            if self.ticks >= STARTUP_TICKS:
+            manager = self.applications.get("MicomManager.exe")
+            if self.services and manager and self.ticks >= manager["rtc_ticks"] + OBSERVE_TICKS:
+                upgrade = self.applications.get("UpgradeManager.exe")
+                if (upgrade and upgrade["rtc_ticks"] < manager["rtc_ticks"]
+                        and self.com2.sent and self.com2.acknowledged):
+                    self.stop.append(SERVICES)
+                else:
+                    self.stop.append("incomplete COM2 or service startup")
+                cpu.emu_stop()
+            elif self.ticks >= STARTUP_TICKS:
                 self.stop.append("ULC launcher startup limit")
                 cpu.emu_stop()
             return
@@ -243,9 +273,11 @@ class DesktopBoard(StartupBoard):
         booted = len(self.entries) == len(self.rom) if self.launcher else self.frame is not None
         info = {"os_booted": booted, "rtc_ticks": self.ticks, "applications": self.applications,
                 "entered": sorted(self.entries), "touch_samples": self.touch_count,
-                "explorer_taskbar": self.taskbar}
+                "explorer_taskbar": self.taskbar, "com2": self.com2.report()}
         if self.mmc:
             info["storage"] = self.mmc.report()
+        if self.files:
+            info["file_opens"] = list(self.files.results.values())
         if self.usb.stick:
             stick = self.usb.stick
             info["usb"] = {"configured": stick.configured, "sectors_read": stick.sectors_read,

@@ -289,10 +289,11 @@ class CommandTests(unittest.TestCase):
         cases = (([], "requires --storage"),
                  (["--storage", "disk.img", "--usb", "stick.img"], "--usb is for desktop only"),
                  (["--output", "file.png"], "--output is for desktop"))
-        for options, message in cases:
-            result = self.cli("launcher", "--input", "missing.bin", *options)
-            self.assertEqual(result.returncode, 2)
-            self.assertIn(message, result.stderr)
+        for command in ("launcher", "services"):
+            for options, message in cases:
+                result = self.cli(command, "--input", "missing.bin", *options)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(message, result.stderr)
 
 
 @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_IMAGE"), "optional local firmware")

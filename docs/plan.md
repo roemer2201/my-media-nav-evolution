@@ -56,8 +56,14 @@ The [launcher test](lab.md#trace-the-lg-launcher) follows the normal 9.1.3
 startup path through ULC to the entry point of UpgradeManager. In separate
 Explorer runs, AppMain and nngnavi reached their entry points. Explorer
 responded to Back in both runs. The LG home screen and map are still missing.
-The next step is to identify which services and configuration files the
-applications expect on an installed unit.
+
+The [services test](lab.md#trace-lg-services) now delivers UART1 transmit
+interrupts. UpgradeManager can finish writing to COM2 and start MicomManager.
+The manager creates its own configuration and backup on an empty Storage
+Card2. Both files reopen on a second boot in the same private session.
+COM2 receives no replies and the normal startup trace has not reached AppMain.
+The next step is to compare the observed service sequence with a passive
+startup log from a compatible unit, if available.
 
 ## Lab update (2026-12-28)
 

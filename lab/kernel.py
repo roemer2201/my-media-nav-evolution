@@ -104,12 +104,12 @@ class Kernel:
         """Stop at an observed startup milestone or trace to a fault or limit."""
         if self.digest != NK_SHA256:
             raise ValueError("unknown NK.bin SHA-256, refusing to execute as 9.1.3")
-        if target not in ("boot", "boot-psc", "explore", "desktop", "launcher"):
+        if target not in ("boot", "boot-psc", "explore", "desktop", "launcher", "services"):
             raise ValueError("unknown kernel trace target")
-        launcher = target == "launcher"
+        launcher = target in ("launcher", "services")
         if launcher and (storage is None or disk is not None or view is not None or capture is not None):
-            raise ValueError("launcher requires internal storage and runs without USB or display")
-        full_board = target in ("desktop", "launcher")
+            raise ValueError(f"{target} requires internal storage and runs without USB or display")
+        full_board = launcher or target == "desktop"
         extended = target != "boot"
         if budget is None:
             if full_board:
@@ -134,7 +134,7 @@ class Kernel:
         stop = []
         board = None
         if full_board:
-            board = DesktopBoard(cpu, stop, disk, view, storage, launcher=launcher)
+            board = DesktopBoard(cpu, stop, disk, view, storage, profile=target)
         elif extended:
             board = StartupBoard(cpu, stop)
         refills = 0
@@ -217,6 +217,10 @@ class Kernel:
                   "uart": output.decode("ascii", "replace"), "os_booted": False}
         if full_board:
             report.update(board.report())
+            if target == "services":
+                report["micom_timeout_lines"] = sum(
+                    line.startswith("CCmd::") and "TIMEOUT" in line for line in report["uart"].splitlines()
+                )
             if capture and board.frame:
                 capture(board.frame)
         if diagnostic:

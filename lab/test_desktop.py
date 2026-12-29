@@ -26,7 +26,7 @@ from window import Window, pg, surface
 class LauncherTests(unittest.TestCase):
     def test_shared_virtual_addresses_are_not_proof_of_startup(self):
         cpu = Mock()
-        board = DesktopBoard(cpu, [], None, None, launcher=True)
+        board = DesktopBoard(cpu, [], None, None, profile="launcher")
         cpu.mem_write.assert_any_call(0xffc94, bytes(2))
         # udevice.exe also executes this PC during the same boot.
         cpu.reg_read.return_value = 0x405d84
