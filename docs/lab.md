@@ -3,6 +3,7 @@
 See the [lab plan](lab-plan.md) for the original scope.
 
 Use **desktop** for the Windows CE 6.0 Explorer in the 9.1.3 firmware.
+For the LG home screen, see [services with synthetic MICOM](#optional-micom-experiment).
 The **bench** runs a shorter kernel trace, two isolated Blue.exe instances
 and a C example. **demo** runs the C example alone. Both application tests
 use separate MIPS processes with a small subset of CE APIs.
@@ -234,12 +235,12 @@ Check the JSON report for the remaining limitations.
 | `file_opens` | Selected file and device open results for the original 9.1.3 programs. |
 
 These are observations from one image. Counts can vary. The [UART model](../lab/uart.py)
-discards transmitted data and has no physical serial connection. It raises
+discards transmitted data by default and has no physical serial connection. It raises
 the transmit-empty interrupt on UART1 through GPIC bank 0, bit 17, and
 acknowledges it on an interrupt identification register read. See the Linux
 [Au1300 register definitions](https://codebrowser.dev/linux/linux/arch/mips/include/asm/mach-au1x00/au1000.h.html)
 and [UART interrupt flags](https://codebrowser.dev/linux/linux/include/uapi/linux/serial_reg.h.html).
-No MICOM replies are synthesized. The LG home screen remains unverified.
+The default profile sends no replies. See the [optional MICOM experiment](#optional-micom-experiment) for the LG home screen.
 
 #### Configuration files and devices
 
@@ -265,6 +266,144 @@ decimal number is the address `0x178c14` of the string
 continues to other files. The error alone does not explain the missing LG
 interface. Explorer remained responsive to Back.
 
+### Optional MICOM experiment
+
+By default `services` has no peer. Use the private board build from the
+[services test](#trace-lg-services). From the repository root, run
+
+```sh
+cd lab
+export LIBUNICORN_PATH="$PWD/.venv/board"
+export MEDIANAV_LAB_INPUT="$ROOT/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="$MMC"
+.venv/bin/python -I main.py services --micom ack
+.venv/bin/python -I main.py services --micom boot --output "$HOME/medianav-home.png"
+.venv/bin/python -I main.py services --micom boot --window
+```
+
+Choose an existing private directory and a new filename. Omit both
+`--output` and `--window` to check the display headlessly without saving it.
+The optional window uses the same touch input and host controls as Explorer.
+USB media remain restricted to the Explorer profile. Escape closes the window.
+
+Only `--capture-com2 /new/private/path/trace.com2` saves raw guest TX,
+including the initial UpgradeManager traffic. It opens a new file exclusively
+with owner-only permissions. Keep it outside the repository. No input from
+a host serial device or recording is supported. A stopped boot can leave
+a partial capture. The JSON contains counters and the separate CE console.
+
+#### Frame evidence
+
+All addresses below are virtual instruction addresses in the unmodified
+9.1.3 `MicomManager.exe` unless another module is named. Offsets count
+from zero. The [peer](../lab/micom.py) only recognizes one complete poll.
+
+| Offset | Meaning | Evidence |
+|---|---|---|
+| 0 | Start byte 0xAA | Builder 0x2be10, receiver 0x2bf10-0x2bf14 |
+| 1 | Manager in high nibble, group in low nibble | Shifts and masks at 0x2bde4-0x2be0c. Group dispatch at 0x24c94-0x24ca0 |
+| 2 | Command, or requested byte count for a group 5 read | 0x2bde8-0x2bdf4, 0x18584-0x185b4 and 0x24eb8 |
+| 3 | Payload count N in bytes | 0x2bde0, 0x2bdf8, 0x2bd38 and 0x2c010-0x2c028 |
+| 4 through 3+N | Payload. Group 5 sends a four-byte little-endian address | 0x2be18-0x2be50 and 0x1854c-0x185b8 |
+| 4+N | XOR of every preceding byte, including the start | 0x2bd38-0x2bd78 and 0x2c068-0x2c0b0. WriteFile sends N+5 at 0x2bd88-0x2bd94 |
+
+The guest accepts 0xA6 alone (0x2bf04-0x2bf08, 0x2c0f8). It signals
+the waiting event at 0x18b84-0x18b88 and 0x18bd4-0x18bdc. A group 13 frame
+copies data and signals the same event at 0x18bb8-0x18bdc. A separate
+0xAB path reads one more byte (0x2bf1c-0x2bf8c). Its meaning is unverified.
+The model supplies neither group 13 data nor 0xAB. SendCommandEx waits
+for the caller timeout plus 50 ms and sends at most three times
+(0x18f34-0x18f68, 0x18f9c-0x18fa8). The corresponding read loop is at
+0x18588-0x185cc and 0x18654-0x18664. A later timer poll is a separate call.
+
+A local default run produced 138 valid frames totaling 738 bytes. Twelve
+had four payload bytes and 126 had none. All XOR checks passed. These
+counts measure guest output only. They are not a physical MICOM capture.
+
+#### What triggers AppMain
+
+1. Timer state 5 dispatches through the table at 0x27a88 to 0x27c50.
+   The call at 0x27c70 polls manager 1, group 1, command 0 with no payload
+   and a 100 ms timeout. The earlier command 0x0F sets up this state at
+   0x27d3c-0x27d50. In an extended run without input the poll was called
+   182 times in 145,000 board ticks after manager entry.
+2. An ordinary frame goes through the receive queue and message 0x401
+   (0x18c14-0x18c54). The dispatcher calls slot 0x0C of each manager
+   (0x2b3e8-0x2b450). The table at 0x5e608 points to 0x24c64.
+   Group 2 and command 0 select 0x25410 via 0x24ca0 and 0x24ef0.
+3. When the flag at object offset 0x34 is clear, 0x25420 calls
+   OnCmdAppBootStatNoti at 0x22eb8. It checks the context pointer at
+   0x22ef4 and reads a 16-bit status at 0x22efc. Bits 0-2 clear select
+   the branch labeled Virgin (0x22f18-0x22f64). The timer stops at 0x22f94.
+4. The handler checks FindWindowW for AppMain (0x24ac0-0x24ac8).
+   If absent it can sleep up to 30 times for 100 ms (0x24adc-0x24afc).
+   After configuration work it requests Blue at 0x24c0c and AppMain at
+   0x24c20 with the path at 0x61804. The wrapper calls CreateProcessW
+   at 0x1ea94 via 0x53360 and COREDLL ordinal 493.
+
+The synthetic peer is armed only after verified MicomManager entry. It
+does not reply to register reads, firmware updates or other managers.
+The acknowledgement-only experiment targets just the poll above. The
+boot experiment also supplies one group 2 command 0 notification, reusing
+the poll's manager nibble and using the minimal two-byte all-clear status.
+This selects the branch identified above. Physical values, timing, ordering
+and any additional fields on a real unit remain unknown.
+
+#### Boot experiment and controls
+
+The profiles use the original ULC path with `bRunExplorer=0`. Neither the
+launcher nor the lab opens AppMain directly. In the following runs, the
+kernel and four-volume image came from the same unmodified 9.1.3 update.
+
+| Profile | Guest RX | Result |
+|---|---|---|
+| Default | 0 bytes | 134 timeout lines and no AppMain at tick 108384 |
+| `--micom ack` | 38 bytes | 24 timeout lines and no AppMain at tick 108384 |
+| `--micom boot` | 8 bytes | One ACK and one status frame. AppMain at tick 103653 and LG home at 146400. Other commands still timed out. |
+
+An ACK alone reduced retries during the observation period. The boot
+experiment also supplies the following board resources, only in this mode.
+
+- After the boot notification, `physical_manager.dll` resets a flash device
+  at 0xc09a18bc and reads settings at 0xc09a2364. The command writes at
+  0xc09a18f8, 0xc09a1908, 0xc09a1944, 0xc09a19d4 and 0xc09a1a10 precede
+  a halfword program at 0xc09a1f68. The [NOR model](../lab/nor.py) maps a
+  control page and two initially erased settings sectors in private RAM.
+  The observed run erased one sector and programmed two words. No file or
+  physical flash backs this device. Other commands fail the experiment.
+- The call at 0x246b8 reaches the COM4 path at 0x28674. The string reference
+  at 0x286cc points to 0x5f914. Writes at 0x28a8c, 0x28ac4 and 0x28af8 sent
+  109 bytes on UART3. Without transmitter interrupts the call had not returned
+  by tick 246000. With IRQ 27 enabled it returned at 0x246c0 after eight
+  acknowledged interrupts. The model reserves even slots for other sources.
+- The AppMain wrapper returned 1 at 0x24c28 even in a run that did not
+  reach AppMain entry by tick 260608. `au16550_dma.dll` reads UART0 IIR
+  at 0xc0831724-0xc083172c and checks bit 0 at 0xc0831734. Zero selects
+  0xc083179c and the driver repeatedly read modem status at 0xc08312f4.
+  Setting the idle UART0 to no interrupt (IIR bit 0 set) let the guest reach
+  AppMain. There is no Bluetooth peer. See the [Au1300 ports](https://codebrowser.dev/linux/linux/arch/mips/include/asm/mach-au1x00/au1000.h.html)
+  and [UART flags](https://codebrowser.dev/linux/linux/include/uapi/linux/serial_reg.h.html).
+
+The JSON distinguishes the four verified MicomManager call sites under
+`micom.checkpoints`, PE entry under `applications` and LCD recognition under
+`micom.home_ticks`. Both code checks match 128 bytes at the active physical
+translation. The boot mode requires UpgradeManager, MicomManager and AppMain
+in order, COM2 transmission, interrupt acknowledgement and input, plus the
+known English six-tile area in lines 116 through 397 of the active 800x480
+RGB565 display. A different language, theme or saved configuration may fail
+this strict visual check. It excludes the clock. The test stops at the first
+match or fails at the startup limit. The window stays open until closed.
+
+In a separate run with SDL's dummy display, a synthetic mouse press and
+release on Settings after the panel settled opened Audio Settings. An earlier
+tap right after startup had no visible effect. The longer run subsequently
+showed an Authentication key prompt. It remained unanswered. The home check
+covers the first rendered menu only.
+
+This demonstrates one sufficient path on the virtual board. Whether a real
+MICOM would send this status after this poll, which other conditions can
+start AppMain, and which subsequent messages are required for normal use
+remain unknown. Bluetooth, GPS, tuner and guest audio are unverified.
+
 ### Headless boot and tests
 
 ```sh
@@ -284,8 +423,9 @@ the compiled C app. The ULC tests cover an empty card and, if available,
 too with the reader set up.
 
 To reproduce the services, AppMain and navigation tests, supply the original
-four-volume image without additional files. The services test boots twice
-using one private card mapping. The Explorer tests double-click fixed
+four-volume image without additional files. The default services test boots twice
+using one private card mapping. A separate boot verifies the LG home screen
+with a synthetic MICOM and a fresh private mapping. The Explorer tests double-click fixed
 positions in the known Explorer layout, verify the program entry, then press
 Back and compare the address bar with the original parent directory.
 Use only a trusted image built from the unmodified update.
@@ -475,8 +615,9 @@ hardware. The short `boot` and `bench` traces still stop at OEMInit with
 - The device model covers the observed startup sequence and a subset of
   [EHCI](https://github.com/torvalds/linux/blob/master/include/linux/usb/ehci_def.h)
   and [USB bulk-only mass storage](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf).
-  Timing is synthetic. The LG shell, physical flash controller, 3D acceleration,
-  GPS, MICOM, tuner, Bluetooth transport and audio hardware are outside this model.
+  Timing is synthetic. The optional LG profile models one MICOM exchange
+  and a volatile settings area. Physical flash, 3D acceleration, GPS, tuner,
+  Bluetooth transport and audio hardware are outside this model.
 
 ### Navigation startup observation
 

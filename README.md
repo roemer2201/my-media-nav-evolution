@@ -37,9 +37,12 @@ The [launcher test](docs/lab.md#trace-the-lg-launcher) boots the original
 ULC launcher and stops at the entry point of `UpgradeManager.exe`.
 The [services test](docs/lab.md#trace-lg-services) continues through
 `MicomManager.exe`, reports configuration file opens and counts COM2
-transmissions. The virtual serial port has no answering microcontroller.
+transmissions. By default the virtual port has no peer. The opt-in
+[synthetic MICOM boot](docs/lab.md#optional-micom-experiment) reaches
+`AppMain.exe` and the six-tile LG home screen via ULC. It can show the
+guest LCD in a window or save a PNG.
 The separate firmware bench traces early startup and compares WinPlay routines
-in Blue.exe with simulated audio. The LG home screen, MICOM, radio receiver
+in Blue.exe with simulated audio. The physical MICOM, radio receiver
 and on-device audio path remain unverified.
 
 ## Documentation

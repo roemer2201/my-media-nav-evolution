@@ -47,7 +47,7 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Does the Dacia Media Nav Evolution Toolbox offer any system update for v1 ("9.4" forum mention)?
 - Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
 - MCU response when the CE updater requests another flash of the same firmware.hex.
-- Which services and MICOM messages are required for the LG UI?
+- Which MICOM messages follow the first boot status on real units?
 - What else does the navigation program require after it starts from Storage Card4?
 
 ## Lab update (2026-12-29)
@@ -55,13 +55,23 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 The [launcher test](lab.md#trace-the-lg-launcher) follows the normal 9.1.3
 startup path through ULC to the entry point of UpgradeManager. In separate
 Explorer runs, AppMain and nngnavi reached their entry points. Explorer
-responded to Back in both runs. The LG home screen and map are still missing.
+responded to Back in both runs. The navigation map remains unverified.
 
 The [services test](lab.md#trace-lg-services) now delivers UART1 transmit
 interrupts. UpgradeManager can finish writing to COM2 and start MicomManager.
 The manager creates its own configuration and backup on an empty Storage
 Card2. Both files reopen on a second boot in the same private session.
-COM2 receives no replies and the normal startup trace has not reached AppMain.
+By default COM2 receives no replies and AppMain is absent at the test deadline.
+
+The [optional MICOM experiment](lab.md#optional-micom-experiment) reached
+the English six-tile LG home screen via ULC without launching AppMain from
+Explorer. Acknowledgements alone did not reach AppMain. The successful run
+used one synthetic acknowledgement and boot status, private volatile NOR,
+COM4 interrupts and an idle UART0. The boot-status handler, CreateProcessW
+return, AppMain entry and guest display have separate checks. Subsequent
+commands still time out. A simulated tap opened Audio Settings. The guest
+later displayed an Authentication key prompt. Its trigger and the physical
+MICOM response and timing are unknown. No credentials were supplied.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
 

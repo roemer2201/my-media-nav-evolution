@@ -327,6 +327,36 @@ class BootTests(unittest.TestCase):
         self.assertFalse(report["storage"]["persistent"])
         self.assertNotIn("bus_fault", report)
 
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
+    def test_micom_boot_reaches_lg_home(self):
+        from desktop import HOME, has_home
+        from storage import open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        frames = []
+        with open_storage(Path(os.environ["MEDIANAV_LAB_TEST_STORAGE"])) as storage:
+            report = boot(nk, "services", False, storage=storage, micom="boot", capture=frames.append)
+        self.assertEqual(report["stop"], HOME)
+        self.assertIn("bRunExplorer 0", report["uart"])
+        self.assertIn("ulc_launcher.exe", report["entered"])
+        self.assertNotIn("bus_fault", report)
+        self.assertFalse(report["storage"]["persistent"])
+        self.assertFalse(report["settings_nor"]["persistent"])
+        self.assertGreater(report["settings_nor"]["programmed_words"], 0)
+        self.assertGreater(report["com4"]["tx_interrupts_acknowledged"], 0)
+        self.assertEqual(report["com2"]["rx_bytes"], 8)
+        self.assertEqual(report["micom"]["replies"], 1)
+        self.assertTrue(report["micom"]["synthetic"])
+        app = report["applications"]["AppMain.exe"]
+        self.assertEqual(app["entry"], "0x1356d4")
+        sites = report["micom"]["checkpoints"]
+        self.assertEqual(sites["appmain_return"]["result"], 1)
+        order = [sites[key]["rtc_ticks"] for key in
+                 ("boot_status", "com4_return", "appmain_call", "appmain_return")]
+        order += [app["rtc_ticks"], report["micom"]["home_ticks"]]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual(len(frames), 1)
+        self.assertTrue(has_home(frames[0]))
+
     def test_ulc_missing_manager(self):
         from storage import build_storage, open_storage
         nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))

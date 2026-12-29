@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.4.0 (2026-12-29)
+Version: 1.5.0 (2026-12-29)
+1.5.0: Add optional synthetic MICOM input and private COM2 capture.
 1.4.0: Trace COM2 transmission and startup of the original MICOM manager.
 1.3.0: Trace ULC startup and identify selected CE application entry points.
 1.2.0: Build internal FAT32 volumes and emulate MMC with session-only writes.
@@ -19,6 +20,7 @@ import os
 import subprocess
 import sys
 import zipfile
+from contextlib import nullcontext
 from pathlib import Path
 
 import pefile
@@ -33,7 +35,7 @@ from display import Display, pg, show
 from bench import Bench
 from kernel import Kernel
 from board import PSC_MILESTONE
-from desktop import DESKTOP, LAUNCHER, SERVICES
+from desktop import DESKTOP, HOME, LAUNCHER, SERVICES
 from media import open_disk
 from storage import build_storage, open_storage
 from window import Window, surface
@@ -81,14 +83,19 @@ def run(parser, args):
         parser.error(f"{cmd} requires --input")
     if cmd in ("build", "storage") and args.output is None:
         parser.error(f"{cmd} requires --output")
-    if args.output is not None and cmd not in ("desktop", "build", "storage"):
-        parser.error("--output is for desktop, storage and build only")
+    home = cmd == "services" and args.micom == "boot"
+    if args.window and (not home or args.output):
+        parser.error("--window requires services --micom boot without --output")
+    if args.output is not None and not home and cmd not in ("desktop", "build", "storage"):
+        parser.error("--output is for desktop, storage, build or services --micom boot")
     if args.usb is not None and cmd != "desktop":
         parser.error("--usb is for desktop only")
     if args.storage is not None and cmd not in ("desktop", "launcher", "services"):
         parser.error("--storage is for desktop, launcher and services only")
     if cmd in ("launcher", "services") and args.storage is None:
         parser.error(f"{cmd} requires --storage")
+    if cmd != "services" and (args.micom or args.capture_com2):
+        parser.error("--micom and --capture-com2 require services")
     if cmd == "storage":
         return build_storage(path, args.output)
     if cmd in ("desktop", "launcher", "services"):
@@ -101,15 +108,22 @@ def run(parser, args):
         frames = []
         with open_storage(args.storage) as storage, open_disk(args.usb) as disk:
             if cmd in ("launcher", "services"):
-                return {"kernel": boot(nk, cmd, args.verbose, storage=storage)}
-            view = None if args.output else Window(disk)
-            try:
-                result = boot(nk, cmd, args.verbose, disk=disk, storage=storage,
-                              view=view, capture=frames.append)
-            finally:
-                if view:
-                    view.close()
-        if args.output and result["stop"] == DESKTOP:
+                interactive = args.window
+                capture = (open(args.capture_com2, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
+                           if args.capture_com2 else nullcontext())
+            else:
+                interactive = not args.output
+                capture = nullcontext()
+            with capture as stream:
+                view = Window(disk) if interactive else None
+                try:
+                    result = boot(nk, cmd, args.verbose, disk=disk, storage=storage,
+                                  view=view, capture=frames.append if args.output else None,
+                                  micom=args.micom, capture_com2=stream)
+                finally:
+                    if view:
+                        view.close()
+        if args.output and result["stop"] == (HOME if home else DESKTOP):
             with lgu.new_output(args.output, binary=True) as stream:
                 pg.image.save(surface(frames[0]), stream, "desktop.png")
             result["created"] = str(args.output)
@@ -165,11 +179,14 @@ def main():
                              "bench/firmware full LGU or Storage Card, blue Blue.exe, storage extracted upgrade folder, "
                              "desktop/launcher/services full LGU, Storage Card or NK.bin, boot/boot-psc/explore/exports NK.bin")
     parser.add_argument("--output", type=Path, default=env("MEDIANAV_LAB_OUTPUT"),
-                        help="MEDIANAV_LAB_OUTPUT: new PE (build), internal IMG (storage) or headless PNG (desktop)")
+                        help="MEDIANAV_LAB_OUTPUT: new PE (build), internal IMG (storage) or PNG (desktop, services --micom boot)")
     parser.add_argument("--storage", type=Path, default=env("MEDIANAV_LAB_STORAGE"),
                         help="MEDIANAV_LAB_STORAGE: private MMC image (optional for desktop, required for launcher and services)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop)")
+    parser.add_argument("--window", action="store_true", help="open the LG touch window (services --micom boot)")
+    parser.add_argument("--capture-com2", type=Path, help="save raw guest TX to a new private file (services only)")
+    parser.add_argument("--micom", choices=("ack", "boot"), help="synthetic startup input (services only, default off)")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("-s", "--silent", action="store_true", help="errors only (MEDIANAV_LAB_SILENT=1)")
     group.add_argument("-v", "--verbose", action="store_true", help="include hashes (MEDIANAV_LAB_VERBOSE=1)")
@@ -184,7 +201,7 @@ def main():
         if not args.silent:
             print(json.dumps(report, indent=2))
         expected = {"boot-psc": PSC_MILESTONE, "desktop": DESKTOP,
-                    "launcher": LAUNCHER, "services": SERVICES}.get(args.command, "OEMInit complete")
+                    "launcher": LAUNCHER, "services": HOME if args.micom == "boot" else SERVICES}.get(args.command, "OEMInit complete")
         if "kernel" in report and report["kernel"]["stop"] != expected:
             kernel = report["kernel"]
             hint = ""
