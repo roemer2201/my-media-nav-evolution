@@ -448,6 +448,74 @@ with owner-only permissions. Keep it outside the repository. No input from
 a host serial device or recording is supported. A stopped boot can leave
 a partial capture. The JSON contains counters and the separate CE console.
 
+#### Alignment fault with the stick present at reset
+
+**Observed in a local 9.1.3 control.** The 400-file ISO was present from
+the start, using the same private MMC and local variant as the EHCI
+comparison. The following trace tracked writes to one physical RAM word
+(0x0969fd6c), including writes through aliases and the lab's USB and MMC
+DMA paths. The trace did not change the guest or repair the pointer.
+
+| Tick | Writer and use |
+|---:|---|
+| 76905 | au16550.dll computes the object address plus 12 at 0xc0823168, saves the address at SP+0x1c and calls the increment helper at 0xc0823170. The store at 0xc006bd34 returned to 0xc0823178. |
+| 79129 | fsdmgr.dll stores its pointer in the same word at 0xc03bdc18. |
+| 84030 | au16550.dll uses the saved address for the decrement at 0xc08234f0. The load, subtract-one and store are at 0xc006bd4c, 0xc006bd54 and 0xc006bd58 in k.coredll.dll. The return address is 0xc08234f8. |
+| 84515 | fsdmgr.dll loads the field at 0xc03c692c. At 0xc03c6930 the object was 0xdbcedd60 and the pointer was 0xdb8ae4ff. It was still 0xdb8ae4ff on entry to 0xc03c4edc. |
+
+The serial driver's decrement was the last write before the bad load.
+A second run observed the exact transition from 0xdb8ae500 to
+0xdb8ae4ff. The driver's increment and decrement both used address
+0xdbcedd6c and stack pointer 0xdcc7fd80. No intervening DMA write to this
+word was observed. The dispatch at 0xc03c4fc8 passes the pointer to
+exfat.dll, where 0xc034280c saves it in S1. The word load at 0xc0342820
+uses S1+0x14, hence the unaligned address 0xdb8ae513. The probe counted
+475 visits with this pointer, including the last partial serial report.
+The UART limit allowed 474 complete exception reports.
+
+**Interpretation.** The two uses of the same memory explain this fault.
+A serial operation appears to outlive its context. Why the word became
+available to the filesystem, and whether the same lifetime overlap can
+occur outside this emulation, remain open. Keep the existing delayed USB
+connection. Do not mask the guest pointer or suppress alignment traps.
+
+#### Settings message timing
+
+A local probe compared executing code with AppMain.exe before counting
+messages. The comparison used the same SDL mouse down at refresh 800
+and release at 807 as above. AppMain dispatches the messages at
+0x12a7fc and returns to 0x12a804. The numbers are board ticks.
+
+| Media | WM_LBUTTONDOWN | WM_LBUTTONUP | Return from release | Ticks in dispatch |
+|---|---:|---:|---:|---:|
+| None | 176092 | 176898 | 200647 | 23749 |
+| 400-file ISO | 180267 | 180933 | 225752 | 44819 |
+
+With USB, MgrUSB reached indexing completion at tick 170666. CodeChecker
+entered at tick 179951, before the button down dispatch. Without USB it
+entered at 201328, after the release returned. Both runs showed a
+WM_KILLFOCUS in the AppMain window procedure at 0x127414 before button
+down (180238 with USB and 176078 without). Focus loss alone therefore
+does not distinguish these runs. The button messages had the same target
+handle in each run. Dispatch proves delivery to the AppMain message loop
+but does not identify the specific control. With USB the sample at refresh
+2250 (tick 219008) fell inside release dispatch. By refresh 2400 the
+unanswered authentication prompt was visible. Without USB, Audio Settings
+was visible at both refreshes 1650 and 2250.
+
+A separate local probe sampled the interrupted PC from CP0.EPC. In the
+15000 samples in the three consecutive 5000-tick intervals starting
+around tick 195000, at least 14872 landed inside ddi_au13xxlcd.dll.
+Frequent PCs included 0xc0894a44, 0xc08957ec and 0xc089c2b4. The driver
+was doing display work while dispatch was outstanding. In the control
+without USB all 5000 samples around ticks 185000-189999 also fell inside
+the same driver. These system-wide
+samples cannot attribute every drawing operation to AppMain or prove
+that a particular wait object blocked its thread. The observations
+narrow the delay to synchronous message processing and overlapping
+display activity. No missing touch IRQ or missing USB enumeration was
+seen in this comparison. The authentication prompt was left alone.
+
 #### Frame evidence
 
 All addresses below are virtual instruction addresses in the unmodified
