@@ -508,6 +508,30 @@ class BootTests(unittest.TestCase):
         self.assertEqual(report["stop"], "[LAUNCHER] Launching failed. [0x00000002]")
         self.assertEqual(report["applications"], {})
 
+    def test_class_nine_hub_descriptor_request(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from test_hub import HubProbe
+        from usb import Host
+
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        disk = SimpleNamespace(sectors=0)
+        probes = []
+
+        def host(cpu, media):
+            controller = Host(cpu, media)
+            controller.stick = HubProbe(media, cpu.emu_stop)
+            probes.append(controller.stick)
+            return controller
+
+        with patch("desktop.Host", host):
+            report = boot(nk, "desktop", False, disk=disk)
+        probe, = probes
+        self.assertTrue(probe.requested)
+        self.assertTrue(report["usb"]["configured"])
+        self.assertEqual(report["usb"]["sectors_read"], 0)
+        self.assertNotIn("bus_fault", report)
+
     def test_internal_storage_and_usb(self):
         from desktop import DESKTOP
         from media import open_disk
@@ -532,6 +556,24 @@ class BootTests(unittest.TestCase):
         self.assertTrue(report["usb"]["configured"])
         self.assertGreater(report["usb"]["sectors_read"], 0)
         self.assertNotIn("bus_fault", report)
+
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
+    def test_periodic_poll_acks_follow_boot_status(self):
+        from desktop import HOME
+        from storage import open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        with open_storage(Path(os.environ["MEDIANAV_LAB_TEST_STORAGE"])) as storage:
+            report = boot(nk, "services", False, storage=storage, micom="boot-poll")
+        self.assertEqual(report["stop"], HOME)
+        self.assertNotIn("bus_fault", report)
+        micom = report["micom"]
+        self.assertTrue(micom["synthetic"])
+        self.assertIn("boot_status", micom["checkpoints"])
+        self.assertGreater(micom["periodic_polls"], 0)
+        self.assertEqual(micom["periodic_polls"], micom["periodic_acks"])
+        self.assertEqual(report["com2"]["rx_bytes"], 8 + micom["periodic_acks"])
+        self.assertIn("SendReadCmd", report["uart"])
+        self.assertGreater(report["micom_timeout_lines"], 0)
 
     def test_open_compiled_app_in_explorer(self):
         from build import compile_app

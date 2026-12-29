@@ -129,6 +129,35 @@ On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 passed playback, volume, mute, standby, previous and stop checks with dummy
 SDL video and audio. Audible speaker output and the LG player remain untested.
 
+### USB hub probe
+
+A test-only class 9 device replaces the stick for one desktop boot in
+`check-board` when `MEDIANAV_LAB_TEST_IMAGE` is set. Its device and interface
+descriptors identify a high-speed hub with one interrupt IN endpoint.
+After configuration, the test stops on exactly the nine-byte hub descriptor
+request (bmRequestType 0xa0, bRequest 0x06, wValue 0x2900, wIndex 0,
+wLength 9). The offline tests check partial descriptor reads, wrong setup
+fields and a request before configuration. No hub descriptor is returned.
+
+**Observed on 9.1.3.** CE selected configuration 1 and issued this request
+at board tick 53504, with zero disk sectors read. A separate local trace
+matched the ROM module ranges with the executed physical addresses.
+USBware2.dll entered at 0xc07d202c (physical 0x00b7a02c). The code that
+built the request belongs to USBware.dll. At 0xc09d7014 and 0xc09d7018
+it loads 0xa0 and 6, selects descriptor type 0x29 at 0xc09d7034, sets
+length 9 at 0xc09d703c and submits at 0xc09d705c (physical 0x00e8805c).
+The last observed submission preceded the setup packet by six ticks.
+
+This demonstrates hub discovery by the combined CE stack. It does not
+establish independent hub support inside USBware2.dll or successful
+downstream enumeration. The current lab has a single device and polls
+the asynchronous EHCI schedule. Multiple devices would require a hub
+descriptor, per-port power, reset, status and change bits, periodic
+interrupt transfers and routing by address and endpoint, including
+address zero during enumeration. Full- and low-speed children would
+also need split transactions through a transaction translator.
+See the [hub class definitions](https://codebrowser.dev/linux/linux/include/uapi/linux/usb/ch11.h.html).
+
 ### Internal storage
 
 The optional internal MMC is independent of the USB stick. For the full update,
@@ -422,7 +451,7 @@ a partial capture. The JSON contains counters and the separate CE console.
 
 All addresses below are virtual instruction addresses in the unmodified
 9.1.3 `MicomManager.exe` unless another module is named. Offsets count
-from zero. The [peer](../lab/micom.py) only recognizes one complete poll.
+from zero. The [peer](../lab/micom.py) matches complete polls including their XOR byte.
 
 | Offset | Meaning | Evidence |
 |---|---|---|
@@ -445,6 +474,71 @@ for the caller timeout plus 50 ms and sends at most three times
 A local default run produced 138 valid frames totaling 738 bytes. Twelve
 had four payload bytes and 126 had none. All XOR checks passed. These
 counts measure guest output only. They are not a physical MICOM capture.
+
+#### MICOM after boot status
+
+Use `MEDIANAV_LAB_MICOM=boot-poll make -C lab services` or
+`services --micom boot-poll` with the same input and MMC as above. This
+separate synthetic profile also sends a single 0xA6 per valid empty 1/1/255
+request after the verified status handler runs. The default remains off.
+The ordinary `boot` profile never answers these polls. Neither mode returns
+read data or acknowledges writes. The JSON counts `micom.periodic_polls`
+and `micom.periodic_acks` separately. Raw TX still requires `--capture-com2`.
+
+**Observed on 9.1.3.** A no-touch window run in `boot` mode reached the
+status handler at tick 80269 and ended at 218400. An explicit local TX
+capture contained 158 checksum-valid frames in 28 header combinations after
+the status was sent. Two were retries of the initial poll before the handler
+ran. The other 156 were the following requests, also seen in timeout
+diagnostics. Numbers in the request columns are decimal. Call sites are
+virtual addresses of the calls in MicomManager.exe, eight bytes before the
+observed MIPS return addresses. Counts include retries.
+
+| Group | Manager | Command or requested count | TX frames | Call sites in command order |
+|---|---|---|---:|---|
+| 1 | 1 | 255 | 48 | 0x191e4 |
+| 1 | 1 | 1, 12 | 6, 3 | 0x1ec08, 0x29b4c |
+| 1 | 3 | 50, 33 | 3 each | 0x2d538, 0x2f944 |
+| 1 | 5 | 19, 32, 33, 34, 35, 36 | 3 each | 0x11314, 0x113d8, 0x11434, 0x11490, 0x114ec, 0x11548 |
+| 1 | 5 | 65, 64, 18, 0 | 3 each | 0x1fdac, 0x1ff14, 0x12f00, 0x11814 |
+| 1 | 7 | 2 | 3 | 0x1fcd4 |
+| 5 | 1 | 1 | 6 | 0x22fbc, 0x23008 |
+| 5 | 13 | 52 | 18 | 0x20950 |
+| 5 | 0 | 1 | 3 | 0x23084 |
+| 5 | 1 | 4, 15, 16 | 3 each | 0x23a84, 0x23aac, 0x1ef74 |
+| 5 | 9 | 1 | 3 | 0x24878 |
+| 6 | 9, 1 | 1, 2 respectively | 3 each | 0x1137c, 0x24858 |
+| 6 | 3 | 1 | 12 | 0x2eba4 twice, 0x2ec04, 0x31c00 |
+| 6 | 4 | 1 | 3 | 0x31be0 |
+
+**What the guest accepts.** All three paths wait on the receive event
+described above. Their uses of the result differ.
+
+- Group 1 uses SendCommandEx (0x18e98). The send at 0x18f48 and wait
+  at 0x18f60 lead to success at 0x18f68 and 0x18fdc on a signaled event.
+  A bare ACK suffices for that wait. It does not establish any command
+  side effect. Command 255 is first sent at 0x19198 before boot. A
+  separate 7500 ms wait at 0x191b8-0x191c4 calls 0x191e4 on timeout.
+  Sixteen such calls caused the 48 transmissions in the table.
+- Group 5 uses SendReadCmd (0x184cc). The builder at 0x18598-0x185b8
+  sends a four-byte address. After waiting at 0x185c8 the caller gets the
+  stored reply at 0x185d8. On success 0x185f0 branches to 0x186a4,
+  copies the returned payload and returns its length at 0x186cc. The
+  group 13 receive path stores data at 0x18bcc. An ACK alone supplies no
+  read result. The required contents are unknown.
+- Group 6 uses SendWriteCmd (0x18700). The payload has four address bytes
+  plus the write count (0x187f4, 0x18814-0x18830). A successful wait at
+  0x18844-0x1884c goes to 0x188b8 without reading a payload. An ACK could
+  signal success without the lab modeling the requested state change.
+
+**Comparison.** With identical local inputs both headless runs rendered the
+same LG pixels. In `boot-poll`, eight periodic ACKs raised COM2 RX from 8 to
+16 bytes and reduced timeout lines from 135 to 113 by the first menu.
+In two 2250-refresh window runs, command 255 timeout lines fell from
+51 to 3 (the initial call), total timeout lines from 173 to 125. The
+read and write diagnostics persisted. Console lines include earlier
+activity and summaries, so they cannot be equated to frame counts.
+No real control unit or physical MICOM exchange was measured.
 
 #### What triggers AppMain
 
@@ -530,6 +624,38 @@ This demonstrates one sufficient path on the virtual board. Whether a real
 MICOM would send this status after this poll, which other conditions can
 start AppMain, and which subsequent messages are required for normal use
 remain unknown. Bluetooth, GPS, tuner and guest audio are unverified.
+
+#### Authentication key prompt
+
+**Observation.** With 9.1.3, a fresh private MMC mapping and synthetic
+`--micom boot`, the LG menu appeared at board tick 146400. The display
+changed by 202400 and showed the Authentication key prompt at 204000.
+No touch samples were delivered. The final image matched the earlier
+run that opened Settings. Opening Settings is unnecessary to reproduce it.
+
+**Observed trigger.** Code-verified hooks on the running guest established
+this sequence. Addresses refer to MicomManager.exe unless specified.
+
+1. The startup call at 0x24828 entered 0x21fbc and took the deferred
+   path at 0x22018 to 0x1fd34. The alternative direct call at 0x22028
+   was not observed. At tick 93363 the call at 0x1fee4 requested
+   SetTimer with ID 2 and a 60000 ms interval. Board ticks count
+   interrupt opportunities, not milliseconds.
+2. At tick 178922 the timer dispatch at 0x29970 reached KillTimer for
+   ID 2 at 0x29b70 and called 0x222fc from 0x29b8c. The call at 0x22304
+   reached 0x21f30. This was the caller seen at runtime.
+3. At tick 179526 the launch wrapper at 0x1ea44 was called from 0x21f74
+   with the CodeChecker.exe path at 0x60708. The wrapper returned to
+   0x21f7c and CodeChecker.exe reached its PE entry at 0x1af28 at tick
+   179665. AppMain had earlier checked for a CodeChecker window at
+   0x1278cc and requested a separate timer at 0x1278e8. The observed
+   launch came from MicomManager.
+
+The evidence links the delayed program launch and the subsequent visible
+prompt in this lab run. It does not explain the underlying authorization
+state of a physical radio or establish that a specific missing MICOM
+response causes the prompt. No key was inspected, entered or guessed.
+The prompt was left in place.
 
 ### Headless boot and tests
 
@@ -742,7 +868,7 @@ hardware. The short `boot` and `bench` traces still stop at OEMInit with
 - The device model covers the observed startup sequence and a subset of
   [EHCI](https://github.com/torvalds/linux/blob/master/include/linux/usb/ehci_def.h)
   and [USB bulk-only mass storage](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf).
-  Timing is synthetic. The optional LG profile models one MICOM exchange
+  Timing is synthetic. The optional LG profile models synthetic MICOM input
   and a volatile settings area. Physical flash, 3D acceleration, GPS, tuner,
   Bluetooth transport and audio hardware are outside this model.
 

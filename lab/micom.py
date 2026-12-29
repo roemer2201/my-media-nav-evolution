@@ -5,6 +5,7 @@ from operator import xor
 
 START = 0xaa
 ACK = 0xa6
+BOOT_MODES = ("boot", "boot-poll")
 
 # Virtual PC and SHA-256 of 128 bytes at each MicomManager call site.
 SITES = {
@@ -21,15 +22,18 @@ def frame(manager, group, command, payload):
 
 
 class Micom:
-    """Respond only to the zero-length startup poll observed from MicomManager."""
+    """Respond to the startup poll and optionally the periodic empty command."""
 
     def __init__(self, mode):
-        if mode not in ("ack", "boot"):
+        if mode not in ("ack", *BOOT_MODES):
             raise ValueError("invalid synthetic MICOM mode")
         self.mode = mode
         self.buffer = bytearray()
         self.polls = 0
         self.replies = 0
+        self.status_seen = False
+        self.periodic_polls = 0
+        self.periodic_acks = 0
 
     def send(self, value):
         if not self.buffer and value != START:
@@ -39,6 +43,15 @@ class Micom:
             return b""
         data = self.buffer
         self.buffer = bytearray()
+        # SendCommandEx at 0x191e4. The same command is also sent before
+        # startup. Wait for the verified status handler, not just TX.
+        if self.status_seen and self.replies and data == frame(1, 1, 255, b""):
+            self.periodic_polls += 1
+            if self.mode == "boot-poll":
+                self.periodic_acks += 1
+                self.replies += 1
+                return bytes((ACK,))
+            return b""
         if data != frame(1, 1, 0, b""):
             return b""
         self.polls += 1

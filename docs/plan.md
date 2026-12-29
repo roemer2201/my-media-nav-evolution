@@ -50,6 +50,13 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Which MICOM messages follow the first boot status on real units?
 - What else does the navigation program require after it starts from Storage Card4?
 
+## USB hub probe (2026-12-29)
+
+The [class 9 experiment](lab.md#usb-hub-probe) reached a hub descriptor
+request in the 9.1.3 USB stack. The builder is in USBware.dll. The test
+stops there. Model hub and port state, periodic EHCI transfers and device
+address routing before attempting multiple devices.
+
 ## ISO conversion (2026-12-29)
 
 The [USB window startup](lab.md#usb-media-and-sound) now reports progress
@@ -79,10 +86,20 @@ used one synthetic acknowledgement and boot status, private volatile NOR,
 COM4 interrupts and an idle UART0. The boot-status handler, CreateProcessW
 return, AppMain entry and guest display have separate checks. Subsequent
 commands still time out. A simulated tap opened Audio Settings. The guest
-later displayed an Authentication key prompt. Its trigger and the physical
-MICOM response and timing are unknown. No credentials were supplied.
+later displayed an [Authentication key prompt](lab.md#authentication-key-prompt).
+A no-touch run traced timer 2 in MicomManager to the launch of CodeChecker.
+The reason for the authorization state and the physical MICOM response
+remain unknown. The prompt was left unanswered.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
+
+### MICOM after boot status
+
+The [post-boot call table](lab.md#micom-after-boot-status) separates
+event acknowledgements from reads that require payloads. The optional
+`boot-poll` experiment acknowledges only the periodic empty command 255
+after the boot handler runs. The same LG menu appeared with fewer timeouts.
+Read data, write effects and physical responses remain unverified.
 
 ### Timer and storage checks
 

@@ -12,6 +12,7 @@ from board import StartupBoard
 from mmc import MMC, SD, TX, RX
 from startup import StartupFiles
 from uart import IRQ as UART_IRQ, IRQ3, NO_INTERRUPT, UART0, UART3, Transmitter
+from micom import BOOT_MODES
 from usb import EHCI, Host, read32, write32
 
 GPIC, SYS, LCD, VIDEO = 0x10200000, 0x10900000, 0x15000000, 0x30000000
@@ -143,7 +144,7 @@ class DesktopBoard(StartupBoard):
         self.micom = Micom(mode)
         for pc in SITES:
             cpu.hook_add(uc.UC_HOOK_CODE, self.manager_site, begin=pc, end=pc)
-        if mode == "boot":
+        if mode in BOOT_MODES:
             from nor import SettingsFlash
             self.nor = SettingsFlash(cpu)
             self.com4 = Transmitter(cpu, UART3)
@@ -156,6 +157,8 @@ class DesktopBoard(StartupBoard):
         if self.com2.peer is None or name in self.checkpoints or not matches_code(cpu, digest):
             return
         site = {"pc": hex(pc), "rtc_ticks": self.ticks}
+        if name == "boot_status":
+            self.micom.status_seen = True
         if name == "appmain_return":
             site["result"] = cpu.reg_read(UC_MIPS_REG_V0)
         self.checkpoints[name] = site
@@ -324,7 +327,7 @@ class DesktopBoard(StartupBoard):
                 and self.com2.sent and self.com2.acknowledged and self.com2.received)
 
     def refresh(self, cpu):
-        home = self.micom and self.micom.mode == "boot"
+        home = self.micom and self.micom.mode in BOOT_MODES
         if self.launcher and not home:
             manager = self.applications.get("MicomManager.exe")
             if self.services and manager and self.ticks >= manager["rtc_ticks"] + OBSERVE_TICKS:
@@ -374,6 +377,8 @@ class DesktopBoard(StartupBoard):
         if self.micom:
             info["micom"] = {"synthetic": True, "mode": self.micom.mode,
                              "polls": self.micom.polls, "replies": self.micom.replies,
+                             "periodic_polls": self.micom.periodic_polls,
+                             "periodic_acks": self.micom.periodic_acks,
                              "checkpoints": self.checkpoints, "home_ticks": self.started}
         if self.nor:
             info["settings_nor"] = self.nor.report()
