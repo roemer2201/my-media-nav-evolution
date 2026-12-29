@@ -362,7 +362,7 @@ a partial capture. The JSON contains counters and the separate CE console.
 
 All addresses below are virtual instruction addresses in the unmodified
 9.1.3 `MicomManager.exe` unless another module is named. Offsets count
-from zero. The [peer](../lab/micom.py) only recognizes one complete poll.
+from zero. The [peer](../lab/micom.py) matches complete polls including their XOR byte.
 
 | Offset | Meaning | Evidence |
 |---|---|---|
@@ -385,6 +385,71 @@ for the caller timeout plus 50 ms and sends at most three times
 A local default run produced 138 valid frames totaling 738 bytes. Twelve
 had four payload bytes and 126 had none. All XOR checks passed. These
 counts measure guest output only. They are not a physical MICOM capture.
+
+#### MICOM after boot status
+
+Use `MEDIANAV_LAB_MICOM=boot-poll make -C lab services` or
+`services --micom boot-poll` with the same input and MMC as above. This
+separate synthetic profile also sends a single 0xA6 per valid empty 1/1/255
+request after the verified status handler runs. The default remains off.
+The ordinary `boot` profile never answers these polls. Neither mode returns
+read data or acknowledges writes. The JSON counts `micom.periodic_polls`
+and `micom.periodic_acks` separately. Raw TX still requires `--capture-com2`.
+
+**Observed on 9.1.3.** A no-touch window run in `boot` mode reached the
+status handler at tick 80269 and ended at 218400. An explicit local TX
+capture contained 158 checksum-valid frames in 28 header combinations after
+the status was sent. Two were retries of the initial poll before the handler
+ran. The other 156 were the following requests, also seen in timeout
+diagnostics. Numbers in the request columns are decimal. Call sites are
+virtual addresses of the calls in MicomManager.exe, eight bytes before the
+observed MIPS return addresses. Counts include retries.
+
+| Group | Manager | Command or requested count | TX frames | Call sites in command order |
+|---|---|---|---:|---|
+| 1 | 1 | 255 | 48 | 0x191e4 |
+| 1 | 1 | 1, 12 | 6, 3 | 0x1ec08, 0x29b4c |
+| 1 | 3 | 50, 33 | 3 each | 0x2d538, 0x2f944 |
+| 1 | 5 | 19, 32, 33, 34, 35, 36 | 3 each | 0x11314, 0x113d8, 0x11434, 0x11490, 0x114ec, 0x11548 |
+| 1 | 5 | 65, 64, 18, 0 | 3 each | 0x1fdac, 0x1ff14, 0x12f00, 0x11814 |
+| 1 | 7 | 2 | 3 | 0x1fcd4 |
+| 5 | 1 | 1 | 6 | 0x22fbc, 0x23008 |
+| 5 | 13 | 52 | 18 | 0x20950 |
+| 5 | 0 | 1 | 3 | 0x23084 |
+| 5 | 1 | 4, 15, 16 | 3 each | 0x23a84, 0x23aac, 0x1ef74 |
+| 5 | 9 | 1 | 3 | 0x24878 |
+| 6 | 9, 1 | 1, 2 respectively | 3 each | 0x1137c, 0x24858 |
+| 6 | 3 | 1 | 12 | 0x2eba4 twice, 0x2ec04, 0x31c00 |
+| 6 | 4 | 1 | 3 | 0x31be0 |
+
+**What the guest accepts.** All three paths wait on the receive event
+described above. Their uses of the result differ.
+
+- Group 1 uses SendCommandEx (0x18e98). The send at 0x18f48 and wait
+  at 0x18f60 lead to success at 0x18f68 and 0x18fdc on a signaled event.
+  A bare ACK suffices for that wait. It does not establish any command
+  side effect. Command 255 is first sent at 0x19198 before boot. A
+  separate 7500 ms wait at 0x191b8-0x191c4 calls 0x191e4 on timeout.
+  Sixteen such calls caused the 48 transmissions in the table.
+- Group 5 uses SendReadCmd (0x184cc). The builder at 0x18598-0x185b8
+  sends a four-byte address. After waiting at 0x185c8 the caller gets the
+  stored reply at 0x185d8. On success 0x185f0 branches to 0x186a4,
+  copies the returned payload and returns its length at 0x186cc. The
+  group 13 receive path stores data at 0x18bcc. An ACK alone supplies no
+  read result. The required contents are unknown.
+- Group 6 uses SendWriteCmd (0x18700). The payload has four address bytes
+  plus the write count (0x187f4, 0x18814-0x18830). A successful wait at
+  0x18844-0x1884c goes to 0x188b8 without reading a payload. An ACK could
+  signal success without the lab modeling the requested state change.
+
+**Comparison.** With identical local inputs both headless runs rendered the
+same LG pixels. In `boot-poll`, eight periodic ACKs raised COM2 RX from 8 to
+16 bytes and reduced timeout lines from 135 to 113 by the first menu.
+In two 2250-refresh window runs, command 255 timeout lines fell from
+51 to 3 (the initial call), total timeout lines from 173 to 125. The
+read and write diagnostics persisted. Console lines include earlier
+activity and summaries, so they cannot be equated to frame counts.
+No real control unit or physical MICOM exchange was measured.
 
 #### What triggers AppMain
 
@@ -682,7 +747,7 @@ hardware. The short `boot` and `bench` traces still stop at OEMInit with
 - The device model covers the observed startup sequence and a subset of
   [EHCI](https://github.com/torvalds/linux/blob/master/include/linux/usb/ehci_def.h)
   and [USB bulk-only mass storage](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf).
-  Timing is synthetic. The optional LG profile models one MICOM exchange
+  Timing is synthetic. The optional LG profile models synthetic MICOM input
   and a volatile settings area. Physical flash, 3D acceleration, GPS, tuner,
   Bluetooth transport and audio hardware are outside this model.
 

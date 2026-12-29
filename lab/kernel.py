@@ -9,6 +9,7 @@ from unicorn.mips_const import UC_CPU_MIPS32_74KF, UC_MIPS_REG_K0, UC_MIPS_REG_P
 
 from board import PSC_MILESTONE, StartupBoard
 from desktop import DesktopBoard
+from micom import BOOT_MODES
 
 NK_SHA256 = "f313bd6763f63a59ed7e7ba536e6bd940b220b94018833c76fe616121ebf1f5f"
 KSEG0 = 0x80000000
@@ -112,8 +113,8 @@ class Kernel:
             raise ValueError("COM2 diagnostics require services")
         if launcher and (storage is None or disk is not None):
             raise ValueError(f"{target} requires internal storage and runs without USB")
-        if launcher and micom != "boot" and (view is not None or capture is not None):
-            raise ValueError("ULC display requires services --micom boot")
+        if launcher and micom not in BOOT_MODES and (view is not None or capture is not None):
+            raise ValueError("ULC display requires services --micom boot or boot-poll")
         full_board = launcher or target == "desktop"
         extended = target != "boot"
         if budget is None:

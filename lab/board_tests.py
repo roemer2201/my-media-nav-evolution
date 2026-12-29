@@ -506,6 +506,24 @@ class BootTests(unittest.TestCase):
         self.assertGreater(report["usb"]["sectors_read"], 0)
         self.assertNotIn("bus_fault", report)
 
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
+    def test_periodic_poll_acks_follow_boot_status(self):
+        from desktop import HOME
+        from storage import open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        with open_storage(Path(os.environ["MEDIANAV_LAB_TEST_STORAGE"])) as storage:
+            report = boot(nk, "services", False, storage=storage, micom="boot-poll")
+        self.assertEqual(report["stop"], HOME)
+        self.assertNotIn("bus_fault", report)
+        micom = report["micom"]
+        self.assertTrue(micom["synthetic"])
+        self.assertIn("boot_status", micom["checkpoints"])
+        self.assertGreater(micom["periodic_polls"], 0)
+        self.assertEqual(micom["periodic_polls"], micom["periodic_acks"])
+        self.assertEqual(report["com2"]["rx_bytes"], 8 + micom["periodic_acks"])
+        self.assertIn("SendReadCmd", report["uart"])
+        self.assertGreater(report["micom_timeout_lines"], 0)
+
     def test_open_compiled_app_in_explorer(self):
         from build import compile_app
         from desktop import DESKTOP

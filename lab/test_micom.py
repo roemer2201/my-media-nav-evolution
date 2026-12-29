@@ -42,6 +42,29 @@ class MicomTests(unittest.TestCase):
             self.assertEqual((peer.polls, peer.replies), (0, 0))
         self.assertEqual(self.send(peer, frame(1, 1, 0, b"") * 3), b"\xa6" * 3)
 
+    def test_periodic_ack_requires_boot_handler_and_opt_in(self):
+        periodic = frame(1, 1, 255, b"")
+        for mode in ("boot", "boot-poll", "ack"):
+            with self.subTest(mode=mode):
+                peer = Micom(mode)
+                self.assertEqual(self.send(peer, periodic), b"")
+                self.assertTrue(self.send(peer, frame(1, 1, 0, b"")))
+                self.assertEqual(self.send(peer, periodic), b"")
+                peer.status_seen = True
+                invalid = (periodic[:-1] + bytes((periodic[-1] ^ 1,)),
+                           frame(0, 1, 255, b""), frame(1, 2, 255, b""),
+                           frame(1, 1, 255, b"x"), frame(1, 1, 12, b""),
+                           frame(1, 5, 1, bytes(4)), frame(3, 6, 1, bytes(5)))
+                for packet in invalid:
+                    self.assertEqual(self.send(peer, packet), b"")
+                self.assertEqual(peer.periodic_polls, 0)
+                count = 2 if mode == "boot-poll" else 0
+                self.assertEqual(self.send(peer, periodic * 2), bytes((0xa6,)) * count)
+                self.assertEqual((peer.periodic_polls, peer.periodic_acks), (2, count))
+                self.assertEqual(peer.replies, 1 + count)
+                if mode != "ack":
+                    self.assertEqual(self.send(peer, frame(1, 1, 0, b"")), b"")
+
     def test_switches_require_services(self):
         for args in (["--micom", "ack"], ["--capture-com2", "file.com2"]):
             with patch.object(sys, "argv", ["main.py", "boot", "--input", "missing"] + args):
@@ -287,6 +310,44 @@ class HomeTests(unittest.TestCase):
         self.board.refresh(self.cpu)
         self.assertEqual(self.board.stop, [HOME])
         self.cpu.emu_stop.assert_called_once()
+
+    def test_periodic_profile_requires_verified_handler_and_lg_screen(self):
+        board = self.board
+        board.enable_micom(self.cpu, "boot-poll")
+        self.assertIsNotNone(board.com4)
+        self.assertIsNotNone(board.nor)
+        board.com2.peer = board.micom
+        pc = 0x22eb8
+        self.cpu.reg_read.return_value = 0x1eb8
+        digest = hashlib.sha256(bytes(128)).hexdigest()
+        with patch.dict(SITES, {pc: ("boot_status", digest)}):
+            self.cpu.mem_read.return_value = bytes(127) + b"x"
+            board.manager_site(self.cpu, pc, 4, None)
+            self.assertFalse(board.micom.status_seen)
+            self.cpu.mem_read.return_value = bytes(128)
+            board.manager_site(self.cpu, pc, 4, None)
+        self.assertTrue(board.micom.status_seen)
+        self.assertEqual(board.report()["micom"]["periodic_acks"], 0)
+        app = board.applications.pop("AppMain.exe")
+        board.refresh(self.cpu)
+        self.assertFalse(board.stop)
+        board.applications["AppMain.exe"] = app
+        board.refresh(self.cpu)
+        self.assertEqual(board.stop, [HOME])
+
+    def test_periodic_profile_cli_still_requires_home(self):
+        command = ["main.py", "services", "--input", __file__, "--storage", "dummy",
+                   "--micom", "boot-poll", "--window", "-s"]
+        with patch("main.open_storage"), patch("main.boot") as boot, patch("main.Window"), \
+                patch.object(sys, "argv", command), patch("sys.stderr", io.StringIO()):
+            boot.return_value = {"stop": main.SERVICES}
+            with self.assertRaises(SystemExit) as result:
+                main.main()
+            self.assertEqual(result.exception.code, 1)
+            boot.return_value = {"stop": HOME}
+            main.main()
+            self.assertEqual(boot.call_args.kwargs["micom"], "boot-poll")
+            self.assertIsNone(boot.call_args.kwargs["capture_com2"])
 
     def test_early_close_is_failure(self):
         self.board.view = Mock(return_value=False)
