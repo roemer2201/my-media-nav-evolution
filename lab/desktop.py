@@ -2,12 +2,14 @@
 
 import hashlib
 import struct
+import threading
 from collections import deque
 
 import unicorn as uc
 from unicorn.mips_const import UC_MIPS_REG_ENDING
 
 from board import StartupBoard
+from mmc import MMC, SD, TX, RX
 from usb import EHCI, Host, read32, write32
 
 GPIC, SYS, LCD, VIDEO = 0x10200000, 0x10900000, 0x15000000, 0x30000000
@@ -42,7 +44,7 @@ def has_logo(pixels):
 class DesktopBoard(StartupBoard):
     """Boot the pinned Explorer profile. All physical devices stay disconnected."""
 
-    def __init__(self, cpu, stop, disk, view):
+    def __init__(self, cpu, stop, disk, view, storage=None):
         super().__init__(cpu, stop)
         self.view = view
         self.entries = set()
@@ -56,6 +58,7 @@ class DesktopBoard(StartupBoard):
         self.touch_count = 0
         self.last_touch = 0
         self.ticks = 0
+        self.progress = None
         rw = uc.UC_PROT_READ | uc.UC_PROT_WRITE
         for page in (0x10100000, 0x10101000, 0x10103000):
             cpu.mem_map(page, 4096, rw)
@@ -69,6 +72,7 @@ class DesktopBoard(StartupBoard):
         cpu.mem_map(0x37800000, 0x8800000, rw)  # EXT pool
         write32(cpu, LCD + 0x48, 4)  # shutdown complete before panel re-init
         self.usb = Host(cpu, disk)
+        self.mmc = MMC(storage) if storage is not None else None
         # 9.1.3 reads bRunExplorer from the bootloader's argument block.
         # This is RAM below the image, never a change to the NK records.
         cpu.mem_write(0xffc94, b"\x01\x00")
@@ -77,6 +81,32 @@ class DesktopBoard(StartupBoard):
             cpu.hook_add(uc.UC_HOOK_CODE, self.entry, begin=pc, end=pc)
         cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, self.devices,
                      begin=0x10600000, end=0x14021fff)
+
+    def run_interactive(self, cpu, entry, budget, stall_seconds=30):
+        """Stop an unresponsive guest even when it no longer polls the window."""
+        finished = threading.Event()
+        step = min(1, stall_seconds / 10)
+
+        def watch():
+            # Count short waits. Wall time also passes while the lab is suspended.
+            last = waited = 0
+            while not finished.wait(step):
+                current = self.progress
+                waited = waited + step if current is not None and current == last else 0
+                last = current
+                if waited >= stall_seconds:
+                    self.stop.append(f"no guest display refresh for {stall_seconds:g} seconds")
+                    cpu.emu_stop()
+                    return
+
+        self.progress = self.ticks
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        try:
+            cpu.emu_start(entry, 0, count=budget)
+        finally:
+            finished.set()
+            watcher.join()
 
     def entry(self, cpu, pc, width, _):
         address, name = ENTRIES[pc]
@@ -94,6 +124,8 @@ class DesktopBoard(StartupBoard):
         write = access == uc.UC_MEM_WRITE
         if EHCI <= addr < EHCI + 8192:
             self.usb.access(cpu, addr, write, value)
+        elif self.mmc and (SD <= addr < SD + 4096 or TX <= addr < RX + 256):
+            self.mmc.access(cpu, addr, write, value)
         elif not write:
             if addr == 0x10600018:
                 # The SD slot has no card. GO produces a response timeout.
@@ -104,7 +136,7 @@ class DesktopBoard(StartupBoard):
                 write32(cpu, addr, 1)  # DMA channel halted
 
     def interrupt(self, cpu, access, addr, value):
-        """Share the emulated IP2 line across RTC, touch and USB."""
+        """Share IP2 across RTC, touch, USB, SD0 and descriptor DMA."""
         offset = addr - GPIC
         if access == uc.UC_MEM_WRITE:
             if offset == 0x48:
@@ -132,7 +164,7 @@ class DesktopBoard(StartupBoard):
                   and self.usb.pending & self.usb.enabled):
                 self.irq = 90
             else:
-                self.irq = 84
+                self.irq = self.mmc.interrupt(cpu, self.enabled_irqs) if self.mmc else 84
             write32(cpu, addr, self.irq)
 
     def touch(self, cpu, pc, width, _):
@@ -155,9 +187,13 @@ class DesktopBoard(StartupBoard):
             self.started = self.ticks
         if self.started is not None and pixels:
             self.frame = pixels
-        if self.view and not self.view(self.frame, self.buttons):
-            self.stop.append(DESKTOP if self.frame else "closed before desktop")
-        elif self.started is None and self.ticks >= 60000:
+        if self.view:
+            # Time spent by the host reading media is not a guest stall.
+            self.progress = None
+            if not self.view(self.frame, self.buttons):
+                self.stop.append(DESKTOP if self.frame else "closed before desktop")
+            self.progress = self.ticks
+        if not self.stop and self.started is None and self.ticks >= 60000:
             self.stop.append("desktop startup limit")
         elif not self.view and self.frame and self.ticks >= self.started + 1500:
             self.stop.append(DESKTOP)
@@ -168,6 +204,8 @@ class DesktopBoard(StartupBoard):
         info = {"os_booted": self.frame is not None, "rtc_ticks": self.ticks,
                 "entered": sorted(self.entries), "touch_samples": self.touch_count,
                 "explorer_taskbar": self.taskbar}
+        if self.mmc:
+            info["storage"] = self.mmc.report()
         if self.usb.stick:
             stick = self.usb.stick
             info["usb"] = {"configured": stick.configured, "sectors_read": stick.sectors_read,

@@ -29,6 +29,10 @@ MEDIANAV_LAB_INPUT="/path/to/Storage Card/NK.bin" make -C lab desktop
 
 The [lab guide](docs/lab.md#boot-the-windows-ce-desktop) covers the full LGU,
 read-only FAT32 and ISO media, PC-side MP3 playback and headless testing.
+Use [internal storage](docs/lab.md#internal-storage) to populate four FAT32
+partitions from the extracted update or from your own test files. Guest writes
+are private to each session. The [C example inside Windows CE](docs/lab.md#run-the-compiled-app-inside-windows-ce)
+shows how to build a MIPS program and open it directly in Explorer.
 The separate firmware bench traces early startup and compares WinPlay routines
 in Blue.exe with simulated audio. The LG home screen, MICOM, radio receiver
 and on-device audio path remain unverified.

@@ -12,6 +12,12 @@ SECTOR = 512
 MIB = 1024 * 1024
 
 
+def valid_leaf(name):
+    return bool(name and not name.endswith((" ", "."))
+                and not re.search(r'[\x00-\x1f"*/:<>?\\|]', name)
+                and len(name.encode("utf-16le")) <= 510)
+
+
 def fat32(boot, sectors):
     """Check the BPB and bounds before passing a volume to the guest."""
     if len(boot) != SECTOR or boot[510:] != b"\x55\xaa":
@@ -80,9 +86,7 @@ def convert_iso(source, target):
                     # Joliet names can carry a version suffix such as ";1" as well.
                     leaf = child if folder else re.sub(r";[0-9]+$", "", child).rstrip(".")
                     path = str(PurePosixPath(parent, leaf))
-                    if (not leaf or leaf.endswith((" ", "."))
-                            or re.search(r'[\x00-\x1f"*/:<>?\\|]', leaf)
-                            or ".." in PurePosixPath(path).parts or path.casefold() in seen):
+                    if not valid_leaf(leaf) or ".." in PurePosixPath(path).parts or path.casefold() in seen:
                         raise ValueError(f"invalid or ambiguous FAT name in disc image: {path!r}")
                     seen.add(path.casefold())
                     length = 0 if folder else iso.get_record(**{name: src}).get_data_length()

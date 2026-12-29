@@ -1,8 +1,13 @@
 """Firmware-free checks for the optional native board build, plus local 9.1.3."""
 
 import os
+import select
+import signal
 import struct
+import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -13,6 +18,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from board import BOARD, MAC, PSC3, PSC_MILESTONE, StartupBoard
 from kernel import KSEG0
 from main import boot, firmware_files
+
+
+# A guest that refreshes its display every 200000 instructions for about two seconds.
+SUSPEND = """
+import struct, sys, time
+sys.path.insert(0, sys.argv[1])
+import unicorn as uc
+from desktop import DesktopBoard
+cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+cpu.mem_map(0, 0x100000)
+stop = []
+board = DesktopBoard(cpu, stop, None, lambda pixels, buttons: True)
+cpu.mem_write(0x180, struct.pack("<8I", 0x3c08b060, 0x3c090001, 0x2529ffff, 0x1520fffe, 0,
+                                 0xad00000c, 0x1000fffa, 0))
+end = time.monotonic() + 3
+def refresh(machine, *_):
+    if not board.ticks:
+        print("running", flush=True)
+    board.ticks = board.ticks % 3200 + 32
+    board.refresh(machine)
+    if time.monotonic() > end:
+        machine.emu_stop()
+cpu.hook_add(uc.UC_HOOK_MEM_WRITE, refresh, begin=0x1060000c, end=0x1060000f)
+board.run_interactive(cpu, 0x80000180, 1 << 40, stall_seconds=1)
+print(stop)
+"""
 
 
 def words(*instructions):
@@ -101,6 +132,32 @@ class BoardTests(unittest.TestCase):
             self.execute(0x8d090000)
         self.assertEqual(raised.exception.errno, uc.UC_ERR_READ_UNMAPPED)
 
+    def test_guest_stall_stops_interactive_session(self):
+        from desktop import DesktopBoard
+        cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+        cpu.mem_map(0, 0x100000)
+        stop = []
+        board = DesktopBoard(cpu, stop, None, None)
+        cpu.mem_write(0x180, words(0x1000ffff, 0))  # spin without clock progress
+        board.run_interactive(cpu, KSEG0 + 0x180, 500_000_000, stall_seconds=0.1)
+        self.assertEqual(stop, ["no guest display refresh for 0.1 seconds"])
+
+    def test_suspended_session_is_no_stall(self):
+        # Stop the whole process for longer than the stall limit, as Ctrl-Z does.
+        with subprocess.Popen([sys.executable, "-I", "-c", SUSPEND, str(Path(__file__).resolve().parent)],
+                              stdout=subprocess.PIPE, text=True) as child:
+            try:
+                self.assertTrue(select.select([child.stdout], [], [], 20)[0], "guest did not start")
+                self.assertEqual(child.stdout.readline(), "running\n")
+                child.send_signal(signal.SIGSTOP)
+                time.sleep(1.5)
+                child.send_signal(signal.SIGCONT)
+                self.assertEqual(child.communicate(timeout=20)[0], "[]\n")
+                self.assertEqual(child.returncode, 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
     def test_physical_bus_error_stops(self):
         self.cpu.reg_write(reg.UC_MIPS_REG_T0, 0xb4003000)
         with self.assertRaises(uc.UcError) as raised:
@@ -156,3 +213,67 @@ class BootTests(unittest.TestCase):
         self.assertIn("explorer.exe", report["entered"])
         self.assertTrue(has_logo(frames[0]))
         self.assertNotIn("bus_fault", report)
+
+    def test_internal_storage_and_usb(self):
+        from desktop import DESKTOP
+        from media import open_disk
+        from pyfatfs.PyFat import PyFat
+        from storage import build_storage, open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "Storage Card4" / "NNG").mkdir(parents=True)
+            internal = root / "internal.img"
+            build_storage(root, internal)
+            usb = root / "usb.img"
+            usb.touch()
+            fat = PyFat()
+            fat.mkfs(str(usb), 32, size=64 << 20)
+            fat.close()
+            with open_storage(internal) as storage, open_disk(usb) as disk:
+                report = boot(nk, "desktop", False, disk=disk, storage=storage)
+        self.assertEqual(report["stop"], DESKTOP)
+        self.assertEqual(report["storage"]["partitions_read"], [1, 2, 3, 4])
+        self.assertFalse(report["storage"]["persistent"])
+        self.assertTrue(report["usb"]["configured"])
+        self.assertGreater(report["usb"]["sectors_read"], 0)
+        self.assertNotIn("bus_fault", report)
+
+    def test_open_compiled_app_in_explorer(self):
+        from build import compile_app
+        from desktop import DESKTOP
+        from kernel import Kernel
+        from main import EXAMPLE
+        from storage import build_storage, open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        frames = 0
+        colors = []
+
+        def tap(pixels, buttons):
+            # Use the known 9.1.3 icon layout without a USB stick. Wait in
+            # virtual display refreshes so results do not depend on host speed.
+            nonlocal frames
+            if not pixels:
+                return True
+            frames += 1
+            actions = {90: (35, 22, 2), 530: (487, 68, 2), 960: (35, 68, 2),
+                       1530: (710, 158, 1), 1900: (740, 24, 1)}
+            if frames in actions:
+                x, y, clicks = actions[frames]
+                buttons.extend((flag, x, y) for flag in (7, 13) * clicks)
+            if frames in (1400, 1800, 2200):
+                colors.append(struct.unpack_from("<H", pixels, 2 * (300 * 800 + 332))[0])
+            return frames < 2200
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "Storage Card2").mkdir()
+            (root / "Storage Card2" / "VirtualRadio.exe").write_bytes(compile_app(EXAMPLE))
+            disk = root / "internal.img"
+            build_storage(root, disk)
+            with open_storage(disk) as storage:
+                report = Kernel(nk).trace(1_500_000_000, target="desktop", view=tap, storage=storage)
+        self.assertEqual(report["stop"], DESKTOP)
+        self.assertIn("FM demo started", report["uart"])
+        # 98.4 preset selected, unselected after +, Explorer after Exit.
+        self.assertEqual(colors, [0x6718, 0x1987, 0xffff])

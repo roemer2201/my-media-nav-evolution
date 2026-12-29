@@ -29,7 +29,8 @@ checks 98.4 to 98.5 MHz and exits. `make -C lab check` also runs the existing
 offline suite, the loader and compilation tests and the display loop using
 SDL's dummy driver. One firmware test is skipped unless explicitly enabled.
 GitHub Actions runs `check` and `smoke` without firmware on Python 3.9 and 3.12
-for pull requests and pushes to `main`.
+for pull requests and pushes to `main`. The 3.12 job also builds the board and
+runs its firmware-free tests.
 
 ## Boot the Windows CE desktop
 
@@ -63,6 +64,9 @@ The desktop took about 30 to 60 seconds to appear on the test host after
 the build. Click or double-click the 800 x 480 LCD area with the left mouse
 button. Allow a few seconds for a folder to open. The emulator sends down
 and up samples through the CE touch driver. Dragging is unsupported.
+If the guest stops servicing display refreshes for 30 seconds, the interactive
+runner stops with a diagnostic. An unchanged picture is fine while timer
+interrupts keep the refresh loop running.
 
 ### Virtual radio buttons
 
@@ -120,6 +124,60 @@ On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 passed playback, volume, mute, standby, previous and stop checks with dummy
 SDL video and audio. Audible speaker output and the LG player remain untested.
 
+### Internal storage
+
+The optional internal MMC is independent of the USB stick. For the full update,
+use the existing [LGU reader setup](#open-the-firmware-bench). Run the following
+commands from the repository root with a new extraction directory and image.
+For an already extracted package, start with the directory named `upgrade`.
+
+```sh
+export MEDIANAV_WORKDIR="${HOME}/media-nav-evolution-mod"
+BASE="${MEDIANAV_WORKDIR}/firmwares/gps-carminat-com/upgrade.lgu"
+OUT="${MEDIANAV_WORKDIR}/extracted/913"
+make -C lab setup
+lab/.venv/bin/python -I tools/lgu.py extract "${BASE}" "${OUT}"
+ROOT="${OUT}/upgrade"
+MMC="${MEDIANAV_WORKDIR}/internal.img"
+MEDIANAV_LAB_INPUT="${ROOT}" MEDIANAV_LAB_OUTPUT="${MMC}" make -C lab storage
+MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="${MMC}" make -C lab desktop
+```
+
+Open **My Device**. Add `MEDIANAV_LAB_USB="/path/to/music.iso"` to the last
+command to mount an independent USB device as `MD`. The JSON report lists the
+internal sector counts and partition numbers accessed under `storage`.
+Opening Explorer is a separate check that the guest mounted the volumes.
+
+| Input directory under `upgrade` | Synthetic size | Files from the tested 9.1.3 package |
+|---|---:|---:|
+| Storage Card | 384 MiB | 6,773 including NK.bin and System |
+| Storage Card2 | 64 MiB | 0 |
+| Storage Card3 | 64 MiB | 0 |
+| Storage Card4 | 384 MiB | 108 under NNG |
+
+The builder accepts any subset of these directories and creates empty FAT32
+volumes for missing directories. It excludes files outside those four trees.
+Use ordinary directories and files. Symbolic links, duplicate names ignoring
+case and existing output paths are rejected. Keep the output outside the
+source volumes. Use a Linux filesystem supporting hard links and sparse files.
+The image has a logical size of 4 GiB with unused space after the partitions.
+Allow several minutes for a full build. The test image used about 328 MiB on
+disk. Keep it private alongside the original firmware, outside Git.
+
+Each desktop launch maps the image read-only with a private copy of modified
+pages. CE can write files during the session. Closing the emulator discards
+changes. To supply different files, build a fresh image from a local tree.
+The layout, capacity and card identity are lab choices. Never flash this image
+or use it to test the safety of an on-device upgrade.
+
+The [MMC model](../lab/mmc.py) supplies command responses on SD0 and transfers
+data through the CE driver's descriptor buffers. See the Linux
+[Alchemy SD controller definitions](https://github.com/torvalds/linux/blob/master/arch/mips/include/asm/mach-au1x00/au1100_mmc.h),
+[DMA definitions](https://github.com/torvalds/linux/blob/master/arch/mips/include/asm/mach-au1x00/au1xxx_dbdma.h)
+and [response layout](https://android.googlesource.com/kernel/common/+/f81cbfc4f82a75ca0a2dc181a9c93b88f0e6509d/drivers/mmc/host/au1xmmc.c).
+The implementation covers the command sequence observed with 9.1.3.
+It does not emulate flash wear, provisioning, boot partitions or timing.
+
 ### Headless boot and tests
 
 ```sh
@@ -133,7 +191,9 @@ headless run saves the guest LCD alone and exits. Check the JSON fields
 `os_booted`, `explorer_taskbar`, `entered` and, with an image,
 `usb.configured` and `usb.sectors_read`.
 The last test command enables local firmware checks with both `NK.bin` and
-`System/Blue.exe`. The full LGU works here too with the reader set up.
+`System/Blue.exe`. It includes a combined MMC/USB boot and an Explorer test of
+the compiled C app. Allow a few minutes. The full LGU works here too with the
+reader set up.
 
 ## Open the firmware bench
 
@@ -215,13 +275,40 @@ cp lab/apps/radio.c "${APPDIR}/myradio.c"
 "${PY}" -I lab/main.py run --input "${APPDIR}/myradio.exe"
 ```
 
+### Run the compiled app inside Windows CE
+
+After `make -C lab setup`, use the following commands with a local kernel.
+The small image requires only the test program. This avoids rebuilding the
+whole firmware tree on each edit. To test your own C source, add
+`--input "/path/to/your.c"` to the build command.
+
+```sh
+NK="/path/to/upgrade/Storage Card/NK.bin"
+TESTDIR="$(mktemp -d)"
+mkdir "${TESTDIR}/Storage Card2"
+lab/.venv/bin/python -I lab/main.py build --output "${TESTDIR}/Storage Card2/VirtualRadio.exe"
+MEDIANAV_LAB_INPUT="${TESTDIR}" MEDIANAV_LAB_OUTPUT="${TESTDIR}/apps.img" make -C lab storage
+MEDIANAV_LAB_INPUT="${NK}" MEDIANAV_LAB_STORAGE="${TESTDIR}/apps.img" make -C lab desktop
+```
+
+Open **My Device**, then **Storage Card2** and double-click **VirtualRadio**.
+The original CE loader runs the MIPS executable and the guest handles its
+window and drawing calls. The example starts at 98.4 MHz. Press **+** for
+98.5 MHz, then **EXIT** to return to Explorer. The FM dial is a simulation.
+This path was exercised with the 9.1.3 kernel and is included in the optional
+firmware tests. It has no installation step on the physical radio.
+
+### Compiler and standalone demo limits
+
 The experimental build uses Zig's Clang and LLD to compile one freestanding
 C translation unit for little-endian MIPS II, soft float, 16-bit wide characters.
 It emits a fixed-base PE32 at 0x10000 with machine 0x166, subsystem 9 version
 6.0 and COREDLL ordinal imports. The entry function is `int start(void)`.
 There is no CRT, dynamic loader, relocation support, threads or exception
-unwinding. Use only the subset exercised by the example. The guest loader
-limits each turn to 200,000 instructions and one second. The host implements
+unwinding. Use only the subset exercised by the example.
+
+In the standalone `demo` and `run` commands, the process emulator limits
+each turn to 200,000 instructions and one second. The host implements
 one window, a small GDI subset, centered single-line text with substitute
 fonts, WM_PAINT and WM_LBUTTONUP. Other APIs, general message dispatch and
 real window callbacks are unsupported. Unsupported calls stop execution.
@@ -236,8 +323,8 @@ division can require compiler helper functions that are not linked. Operations
 that need these helpers fail at build time with an undefined symbol.
 
 For another call, check its ordinal with `exports`, add the prototype to
-`ce.h`, add the binding in [build.py](../lab/build.py), implement the exact
-test semantics in [display.py](../lab/display.py) and add a test. Use
+`ce.h` and add the binding in [build.py](../lab/build.py). For standalone
+support, also implement the call in [display.py](../lab/display.py) and add a test. Use
 `--verbose` to compare executable hashes. The example PE is **unverified on
 the actual radio**. There is no installation step or auto-launch package.
 
@@ -287,7 +374,7 @@ hardware. The short `boot` and `bench` traces still stop at OEMInit with
 - The device model covers the observed startup sequence and a subset of
   [EHCI](https://github.com/torvalds/linux/blob/master/include/linux/usb/ehci_def.h)
   and [USB bulk-only mass storage](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf).
-  Timing is synthetic. The LG shell, internal flash partitions, 3D acceleration,
+  Timing is synthetic. The LG shell, physical flash controller, 3D acceleration,
   GPS, MICOM, tuner, Bluetooth transport and audio hardware are outside this model.
 
 ### Navigation startup observation
@@ -297,11 +384,18 @@ directory on a FAT32 image. Launching `\MD\NNG\nngnavi.exe` in Explorer
 reached the executable's entry at 0x00ae9920. A diagnostic trace recorded
 file requests for `sys.txt`, `data.zip`, `branding.zip`, device configuration
 and `\Storage Card2\nng\save\preloads\preloadmgr_A.prl`. A request alone
-does not establish that the read succeeded. The normal internal path is
-`\Storage Card4\NNG\nngnavi.exe`. Neither internal volume is present here.
-The tested update also has no `NNG/content/map` files. Explorer remained
-visible during the observation. The reason for the missing navigation UI
-and the ability to calculate routes remain unknown.
+does not establish that the read succeeded.
+
+With the internal image built from the update, all 6,881 files on the four
+partitions matched the extracted input byte for byte. CE displayed the four
+drives alongside the USB device. Creating a folder on Storage Card2 changed
+four sectors in a test session. Reopening the image confirmed the folder was gone.
+Launching `\Storage Card4\NNG\nngnavi.exe` reached the same entry point
+and was followed by writes to Storage Card2 and Storage Card4. The test
+stalled with Explorer still visible. The serial log reported that
+`SPI_GETBOOTMENAME` was unsupported during a device information request.
+The cause of the stall is unknown. The tested update has no `NNG/content/map`
+files. Neither map display nor routing has been confirmed.
 
 ### What the Bluetooth test proves
 

@@ -42,7 +42,7 @@ static void paint(UINT window) {
     box(0, 0, 800, 480, INK);
     box(0, 0, 800, 60, DARK);
     box(30, 21, 5, 18, MINT);
-    label(42, 0, 186, 60, 21, ICE, L"MEDIA NAV  /  LAB");
+    label(42, 0, 212, 60, 21, ICE, L"MEDIA NAV  /  LAB");
     label(520, 0, 150, 60, 18, MUTED, L"FM SIMULATOR");
     label(696, 0, 84, 60, 20, ICE, L"EXIT");
     label(345, 78, 110, 30, 19, MINT, L"FM   MHz");
@@ -64,7 +64,7 @@ static void paint(UINT window) {
         number(presets[i], x, 297, 140, 80, 28, active ? INK : ICE);
     }
     box(0, 410, 800, 70, DARK);
-    label(24, 410, 262, 70, 18, MUTED, L"MIPS  /  CE 6.0     800 x 480");
+    label(24, 410, 304, 70, 18, MUTED, L"MIPS  /  CE 6.0     800 x 480");
     label(576, 410, 194, 70, 21, MINT, muted ? L"UNMUTE" : L"MUTE");
     ReleaseDC(window, dc);
 }

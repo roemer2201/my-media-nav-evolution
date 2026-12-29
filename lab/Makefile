@@ -2,7 +2,7 @@
 PYTHON ?= python3
 ENV := .venv
 RUN := "$(ENV)/bin/python" -I
-.PHONY: demo check smoke setup firmware bench
+.PHONY: demo check smoke setup firmware bench storage
 
 demo: setup
 	$(RUN) main.py demo
@@ -21,7 +21,7 @@ check: setup
 	$(RUN) -m unittest discover -s ../tests -v
 	$(RUN) -m unittest discover -s . -v
 
-firmware bench: setup
+firmware bench storage: setup
 	$(RUN) main.py $@
 
 # Optional, process-local MIPS system emulation. Never replace the pip library.
