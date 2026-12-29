@@ -1,6 +1,7 @@
 """Firmware-free checks for the optional native board build, plus local 9.1.3."""
 
 import os
+import select
 import signal
 import struct
 import subprocess
@@ -145,11 +146,17 @@ class BoardTests(unittest.TestCase):
         # Stop the whole process for longer than the stall limit, as Ctrl-Z does.
         with subprocess.Popen([sys.executable, "-I", "-c", SUSPEND, str(Path(__file__).resolve().parent)],
                               stdout=subprocess.PIPE, text=True) as child:
-            self.assertEqual(child.stdout.readline(), "running\n")
-            child.send_signal(signal.SIGSTOP)
-            time.sleep(1.5)
-            child.send_signal(signal.SIGCONT)
-            self.assertEqual(child.communicate(timeout=20)[0], "[]\n")
+            try:
+                self.assertTrue(select.select([child.stdout], [], [], 20)[0], "guest did not start")
+                self.assertEqual(child.stdout.readline(), "running\n")
+                child.send_signal(signal.SIGSTOP)
+                time.sleep(1.5)
+                child.send_signal(signal.SIGCONT)
+                self.assertEqual(child.communicate(timeout=20)[0], "[]\n")
+                self.assertEqual(child.returncode, 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
 
     def test_physical_bus_error_stops(self):
         self.cpu.reg_write(reg.UC_MIPS_REG_T0, 0xb4003000)

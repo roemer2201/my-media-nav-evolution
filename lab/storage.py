@@ -74,8 +74,12 @@ def populate(volume, folder, prefix=""):
     return count
 
 
-def count_free(path, offset):
-    """Set the free cluster count, which pyfatfs leaves at the value of an empty volume."""
+def finish_partition(path, offset, size):
+    """Check the volume boundary and update both FAT32 boot and FSInfo copies."""
+    # pyfatfs may allocate the FAT's padding entries. At this point only
+    # this partition and its predecessors exist in the private staging file.
+    if path.stat().st_size > offset + size:
+        raise ValueError("data exceeds the partition capacity")
     with path.open("r+b") as stream:
         stream.seek(offset)
         boot = stream.read(SECTOR)
@@ -84,10 +88,17 @@ def count_free(path, offset):
         info, backup = struct.unpack_from("<HH", boot, 48)
         clusters = (total - reserved - fats * length) // cluster
         stream.seek(offset + reserved * SECTOR + 8)
-        free = sum(not entry & 0xfffffff for entry, in struct.iter_unpack("<I", stream.read(4 * clusters)))
-        for sector in (info, backup + info):
-            stream.seek(offset + sector * SECTOR + 488)
-            stream.write(struct.pack("<I", free))
+        free, hint = 0, 0xffffffff
+        for number, (entry,) in enumerate(struct.iter_unpack("<I", stream.read(4 * clusters)), 2):
+            if not entry & 0xfffffff:
+                if not free:
+                    hint = number
+                free += 1
+        for sector in (0, backup):
+            stream.seek(offset + sector * SECTOR + 28)
+            stream.write(struct.pack("<I", offset // SECTOR))
+            stream.seek(offset + (sector + info) * SECTOR + 488)
+            stream.write(struct.pack("<II", free, hint))
 
 
 def build_storage(root, output):
@@ -126,8 +137,8 @@ def build_storage(root, output):
                 fs.close()
                 with PyFatFS(str(path), offset=offset) as volume:
                     files[name] = populate(volume, root / name) if (root / name).is_dir() else 0
-                count_free(path, offset)
-            except (FSError, PyFATException) as exc:
+                finish_partition(path, offset, size * MIB)
+            except (FSError, PyFATException, ValueError) as exc:
                 raise ValueError(f"cannot build {name}: {exc}") from exc
             start += length
         with path.open("r+b") as stream:

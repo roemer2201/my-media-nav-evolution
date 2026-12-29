@@ -78,6 +78,22 @@ class StorageTests(unittest.TestCase):
             build_storage(tree, output)
         self.assertFalse(output.exists())
 
+    def test_file_one_sector_beyond_volume_is_rejected(self):
+        # The FAT has space for more entries than the partition has clusters.
+        start, end = self.card.bounds[1]
+        boot = self.image[start * SECTOR:(start + 1) * SECTOR]
+        cluster, reserved, fats = struct.unpack_from("<BHB", boot, 13)
+        length, = struct.unpack_from("<I", boot, 36)
+        available = ((end - start - reserved - fats * length) // cluster - 1) * cluster
+        folder = self.root / "overflow" / "Storage Card2"
+        folder.mkdir(parents=True)
+        with (folder / "test.bin").open("wb") as stream:
+            stream.truncate((available + 1) * SECTOR)
+        output = self.root / "overflow.img"
+        with self.assertRaisesRegex(ValueError, "Storage Card2"):
+            build_storage(folder.parent, output)
+        self.assertFalse(output.exists())
+
     def issue(self, op, start=0, count=1):
         write32(self.cpu, SD + 0x24, start)
         write32(self.cpu, SD + 0x14, (count - 1) << 16 | 511)
@@ -192,11 +208,27 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(free, (total - reserved - fats * length) // cluster - used)
             self.assertEqual(info, spare)
 
-    @unittest.skipIf(Path("/proc/sys/vm/overcommit_memory").read_text().strip() == "2",
-                     "the kernel ignores the flag with strict overcommit")
+    def test_partition_boot_records(self):
+        for start, _ in self.card.bounds:
+            boot = self.image[start * SECTOR:(start + 1) * SECTOR]
+            info, backup = struct.unpack_from("<HH", boot, 48)
+            self.assertEqual(struct.unpack_from("<I", boot, 28)[0], start)
+            self.assertEqual(boot, self.image[(start + backup) * SECTOR:(start + backup + 1) * SECTOR])
+            hint, = struct.unpack_from("<I", self.image, (start + info) * SECTOR + 492)
+            reserved, = struct.unpack_from("<H", boot, 14)
+            self.assertGreaterEqual(hint, 2)
+            self.assertEqual(struct.unpack_from("<I", self.image, (start + reserved) * SECTOR + hint * 4)[0], 0)
+
     def test_mapping_without_memory_reservation(self):
-        areas = Path("/proc/self/smaps").read_text().split("VmFlags:")
-        flags = next(after.splitlines()[0] for before, after in zip(areas, areas[1:]) if str(self.output.resolve()) in before)
+        try:
+            if Path("/proc/sys/vm/overcommit_memory").read_text().strip() == "2":
+                self.skipTest("the kernel ignores the flag with strict overcommit")
+            areas = Path("/proc/self/smaps").read_text().split("VmFlags:")
+        except OSError as exc:
+            self.skipTest(f"cannot inspect memory mappings: {exc}")
+        flags = next((after.splitlines()[0] for before, after in zip(areas, areas[1:])
+                      if str(self.output.resolve()) in before), None)
+        self.assertIsNotNone(flags, "storage mapping absent from smaps")
         self.assertIn("nr", flags.split())
         self.assertNotIn("ac", flags.split())
 
