@@ -50,6 +50,12 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Which services and MICOM messages are required for the LG UI?
 - What else does the navigation program require after it starts from Storage Card4?
 
+## ISO conversion (2026-12-29)
+
+The [USB window startup](lab.md#usb-media-and-sound) now reports progress
+while preparing an ISO. The FAT writer still slows down in large directories.
+Keep the existing filename and size checks when optimizing it.
+
 ## Lab update (2026-12-29)
 
 The [launcher test](lab.md#trace-the-lg-launcher) follows the normal 9.1.3
