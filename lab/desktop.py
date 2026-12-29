@@ -23,6 +23,7 @@ DESKTOP = "Windows CE Explorer desktop rendered"
 LAUNCHER = "ULC launcher reached the UpgradeManager.exe entry point"
 SERVICES = "ULC startup reached MicomManager.exe and serviced COM2 transmission"
 OBSERVE_TICKS = 32768
+SERIAL_SLOTS = 8  # longest wait of a pending COM2 interrupt under load
 DISPLAY_ENTRIES = {
     # Verify both addresses. Several user processes share the same virtual PCs.
     0xc0224f60: (0x3b5f60, "gwes.dll"),
@@ -76,6 +77,7 @@ class DesktopBoard(StartupBoard):
         self.previous_irq = 84
         self.device_run = 0
         self.usb_deferred = False
+        self.serial_wait = 0
         self.frame = None
         self.started = None
         self.taskbar = False
@@ -217,6 +219,7 @@ class DesktopBoard(StartupBoard):
             usb = ((self.ticks % 4 == 0 or self.usb_deferred)
                    and self.enabled_irqs & (1 << 26) and self.usb.pending & self.usb.enabled)
             serial = self.bank0 & (1 << UART_IRQ) and self.com2.pending
+            self.serial_wait = self.serial_wait + 1 if serial else 0
             if clock and (self.device_run >= 3 or (serial and self.previous_irq in (UART_IRQ, 90))):
                 self.irq = 84
             elif (self.buttons and self.sample is None and self.enabled_irqs & 8
@@ -224,6 +227,8 @@ class DesktopBoard(StartupBoard):
                 self.sample = self.buttons.popleft()
                 self.last_touch = self.ticks
                 self.irq = 67
+            elif self.serial_wait > SERIAL_SLOTS:
+                self.irq = UART_IRQ  # storage and USB must not hold back COM2
             elif usb:
                 self.irq = 90
             else:
@@ -232,6 +237,8 @@ class DesktopBoard(StartupBoard):
                     self.irq = UART_IRQ
                 if clock and self.irq == self.previous_irq:
                     self.irq = 84
+            if self.irq == UART_IRQ:
+                self.serial_wait = 0
             self.usb_deferred = bool(usb and self.irq != 90)
             self.device_run = 0 if self.irq == 84 else self.device_run + 1
             self.previous_irq = self.irq

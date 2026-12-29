@@ -184,7 +184,8 @@ The board delivers one interrupt per timer opportunity. With RTC enabled,
 a repeated UART1, SD0 or DMA source yields to IRQ 84. A mixed burst can
 occupy up to three consecutive slots to keep short command and DMA
 sequences together. If a scheduled USB slot is taken by the clock,
-the board rechecks the pending USB request on the next tick.
+the board rechecks the pending USB request on the next tick. A pending COM2
+interrupt waits for at most eight busy slots, then precedes storage and USB.
 This is a lab scheduling policy. Hardware priority and timing are unknown.
 
 The firmware-free MIPS driver in `make -C lab check-board` sends 738 bytes
@@ -201,6 +202,14 @@ an unacknowledged command bit when the last descriptor completes. A synthetic
 test covers both acknowledgement orders. In a separate 9.1.3 services trace
 on the original model, none of 286 completed transfers still had command
 ready set. There is no evidence this race caused a guest startup failure.
+
+An earlier strict alternation of the sources crashed the native emulator.
+Unicorn kept using a TLB entry looked up before a memory hook, although DMA
+in that hook can refill the same slot. The guest then read a wrong interrupt
+number, or the host access failed. One in 256 RAM pages shares the slot of the
+interrupt controller. The [board patch](../lab/unicorn-mips.patch) now looks
+the entry up again. A test without firmware reproduces the wrong read. Whether
+it also explains that particular crash has not been confirmed.
 
 ### Trace the LG launcher
 

@@ -140,3 +140,27 @@ index 75b89a0..b471cba 100644
 +    }
 
      if (uc->emu_counter > uc->emu_count) {
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+index 3d0bebd..64bddda 100644
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1673,5 +1673,7 @@ load_helper(CPUArchState *env, target_ulong addr, TCGMemOpIdx oi,
+                     might cause more chaos regarding re-entry (nested uc_emu_start).
+         */
+-        if (tlb_entry_is_empty(entry)) {
++        /* A hook can also refill this slot for another page, for example by
++         * invalidating translated code. Never use the replaced entry. */
++        if (!tlb_hit(uc, entry->addr_read, addr)) {
+             tlb_fill(env_cpu(env), addr, size,
+                         access_type, mmu_idx, retaddr);
+@@ -2211,4 +2213,10 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
+                 break;
+         }
++        if (!tlb_hit(uc, tlb_addr_write(entry), addr)) {
++            tlb_fill(env_cpu(env), addr, size, MMU_DATA_STORE, mmu_idx, retaddr);
++            index = tlb_index(env, mmu_idx, addr);
++            entry = tlb_entry(env, mmu_idx, addr);
++            tlb_addr = tlb_addr_write(entry) & ~TLB_INVALID_MASK;
++        }
+     }
+

@@ -150,6 +150,30 @@ class BoardTests(unittest.TestCase):
                 self.cpu.emu_start(KSEG0 + 0x1000, 0, count=600_000)
                 self.assertGreaterEqual(ticks(), 95)
 
+    def test_dma_in_a_hook_keeps_the_device_access(self):
+        # The interrupt controller hook performs DMA. Dropping code from page
+        # 0x100000 refills the TLB slot that the interrupted access is using.
+        from desktop import GPIC
+        from usb import dma_write
+        for page in (0x100000, 0x101000):
+            cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+            cpu.mem_map(0, 0x200000)
+            cpu.mem_map(GPIC, 4096)
+
+            def access(machine, access, addr, width, value, _, page=page):
+                dma_write(machine, page, bytes(512))
+                if access == uc.UC_MEM_READ:
+                    machine.mem_write(addr, words(90))
+
+            cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, access,
+                         begin=GPIC + 0x30, end=GPIC + 0x37)
+            code = words(0x3c08b020, 0x240a002a, 0x8d090030, 0xad0a0034)  # lw t1 / sw t2
+            cpu.mem_write(0x1000, code)
+            cpu.emu_start(KSEG0 + 0x1000, KSEG0 + 0x1000 + len(code), count=8)
+            with self.subTest(page=hex(page)):
+                self.assertEqual(cpu.reg_read(reg.UC_MIPS_REG_T1), 90)
+                self.assertEqual(cpu.mem_read(GPIC + 0x34, 4), words(42))
+
     def test_com2_burst_shares_timer(self):
         from desktop import DesktopBoard, GPIC
         cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)

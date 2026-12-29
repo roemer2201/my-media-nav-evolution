@@ -104,6 +104,23 @@ class SerialTests(unittest.TestCase):
             self.assertEqual(self.interrupt(0x30), expected)
             self.interrupt(0x28, 1 << (expected - 64))
 
+    def test_busy_storage_and_usb_cannot_hold_back_com2(self):
+        self.interrupt(0x48, (1 << 20) | (1 << 26) | (1 << 11) | (1 << 25))
+        self.interrupt(0x40, 1 << IRQ)
+        self.enable(7)
+        self.board.usb = Mock(enabled=1, pending=1)
+        self.board.mmc = Mock()
+        self.board.mmc.interrupt.side_effect = [75, 89] * 200
+        delivered = []
+        for tick in range(1, 401):
+            self.cpu.reg_read.return_value = tick
+            delivered.append(self.interrupt(0x30))
+            self.interrupt(0x20 + (delivered[-1] // 32) * 4, 1 << (delivered[-1] % 32))
+        for source, slots in ((84, 4), (90, 8), (17, 12)):
+            for start in range(0, 400 - slots):
+                self.assertIn(source, delivered[start:start + slots], (source, start))
+        self.assertGreater(delivered.count(75) + delivered.count(89), 100)
+
     def test_service_entry_alone_is_insufficient(self):
         self.board.applications = {"UpgradeManager.exe": {"rtc_ticks": 1},
                                    "MicomManager.exe": {"rtc_ticks": 2}}
