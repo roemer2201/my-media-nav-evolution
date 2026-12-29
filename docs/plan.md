@@ -50,6 +50,13 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Which MICOM messages follow the first boot status on real units?
 - What else does the navigation program require after it starts from Storage Card4?
 
+## USB hub probe (2026-12-29)
+
+The [class 9 experiment](lab.md#usb-hub-probe) reached a hub descriptor
+request in the 9.1.3 USB stack. The builder is in USBware.dll. The test
+stops there. Model hub and port state, periodic EHCI transfers and device
+address routing before attempting multiple devices.
+
 ## ISO conversion (2026-12-29)
 
 The [USB window startup](lab.md#usb-media-and-sound) now reports progress
