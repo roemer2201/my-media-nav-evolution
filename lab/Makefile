@@ -28,9 +28,9 @@ firmware bench storage: setup
 UNICORN_REV := 8028ec436f2d9376525352dd38ed9ed6b9f6be10
 BOARD := $(ENV)/board
 BOARD_RUN := LIBUNICORN_PATH="$(CURDIR)/$(BOARD)" $(RUN)
-.PHONY: boot-psc explore desktop check-board
+.PHONY: boot-psc explore desktop launcher check-board
 
-boot-psc explore desktop: $(BOARD)/libunicorn.so.2
+boot-psc explore desktop launcher: $(BOARD)/libunicorn.so.2
 	$(BOARD_RUN) main.py $@
 
 check-board: $(BOARD)/libunicorn.so.2

@@ -1,4 +1,4 @@
-"""9.1.3 board model for booting the ROM Explorer in a private MIPS machine."""
+"""9.1.3 board model for booting Explorer or the ULC launcher in a private MIPS machine."""
 
 import hashlib
 import struct
@@ -18,11 +18,22 @@ TICKS, PC_PHYS, TOUCH_PHYS = range(UC_MIPS_REG_ENDING, UC_MIPS_REG_ENDING + 3)
 PERIOD = 6000
 STARTUP_TICKS = 240000  # about the instruction budget of a headless boot
 DESKTOP = "Windows CE Explorer desktop rendered"
-ENTRIES = {
+LAUNCHER = "ULC launcher reached the UpgradeManager.exe entry point"
+DISPLAY_ENTRIES = {
     # Verify both addresses. Several user processes share the same virtual PCs.
     0xc0224f60: (0x3b5f60, "gwes.dll"),
     0xc08a2510: (0xbee510, "ddi_au13xxlcd.dll"),
-    0x136c0: (0x9466c0, "explorer.exe"),
+}
+EXPLORER_ENTRIES = {**DISPLAY_ENTRIES, 0x136c0: (0x9466c0, "explorer.exe")}
+LAUNCHER_ENTRIES = {**DISPLAY_ENTRIES, 0x12d84: (0xe60d84, "ulc_launcher.exe")}
+# Unlike ROM modules, these 9.1.3 programs have no fixed physical address.
+# Match both the virtual entry PC and the first 128 bytes of code in guest RAM.
+APPLICATIONS = {
+    0x2be20: ("UpgradeManager.exe", "9f32c3a4644f542afaa34c4695a6a70c8f888ea17765469fa1c1c430c1e50a7a"),
+    0x53f44: ("MicomManager.exe", "46caf1b4029e0227b87efcadaed399e614afdf88f715c71be24bccb57a5b1cb0"),
+    0x1356d4: ("AppMain.exe", "0d747135e9a7c3dba71deb0d584eee6d08d5724c5bf9508a20f4ef6cc2fdb9c6"),
+    0x25dc0: ("MgrUSB.exe", "1e74e741ab164745c6ee159a971f21d8bc59ca714ca69b427aebe3f614bb4356"),
+    0xae9920: ("nngnavi.exe", "6969dc1f4699b8010da4bf0e7c5f8f0c15848a5e3b2a0e503f422d7a4a1d67a0"),
 }
 
 
@@ -43,10 +54,13 @@ def has_logo(pixels):
 
 
 class DesktopBoard(StartupBoard):
-    """Boot the pinned Explorer profile. All physical devices stay disconnected."""
+    """Boot a pinned CE profile. All physical devices stay disconnected."""
 
-    def __init__(self, cpu, stop, disk, view, storage=None):
+    def __init__(self, cpu, stop, disk, view, storage=None, *, launcher=False):
         super().__init__(cpu, stop)
+        self.launcher = launcher
+        self.rom = LAUNCHER_ENTRIES if launcher else EXPLORER_ENTRIES
+        self.applications = {}
         self.view = view
         self.entries = set()
         self.buttons = deque()
@@ -76,10 +90,13 @@ class DesktopBoard(StartupBoard):
         self.mmc = MMC(storage) if storage is not None else None
         # 9.1.3 reads bRunExplorer from the bootloader's argument block.
         # This is RAM below the image, never a change to the NK records.
-        cpu.mem_write(0xffc94, b"\x01\x00")
+        cpu.mem_write(0xffc94, b"\x00\x00" if launcher else b"\x01\x00")
         cpu.hook_add(uc.UC_HOOK_CODE, self.touch, begin=0xc07b24dc, end=0xc07b24dc)
-        for pc in ENTRIES:
+        for pc in self.rom:
             cpu.hook_add(uc.UC_HOOK_CODE, self.entry, begin=pc, end=pc)
+        if storage is not None or disk is not None:
+            for pc in APPLICATIONS:
+                cpu.hook_add(uc.UC_HOOK_CODE, self.application, begin=pc, end=pc)
         cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, self.devices,
                      begin=0x10600000, end=0x14021fff)
 
@@ -110,9 +127,25 @@ class DesktopBoard(StartupBoard):
             watcher.join()
 
     def entry(self, cpu, pc, width, _):
-        address, name = ENTRIES[pc]
+        address, name = self.rom[pc]
         if cpu.reg_read(PC_PHYS) == address:
             self.entries.add(name)
+
+    def application(self, cpu, pc, width, _):
+        name, digest = APPLICATIONS[pc]
+        if name in self.applications:
+            return
+        physical = cpu.reg_read(PC_PHYS)
+        # A TLB translation is valid only for the current page.
+        if not 0 < physical < 0x10000000 or (physical & 4095) > 4096 - 128:
+            return
+        if hashlib.sha256(cpu.mem_read(physical, 128)).hexdigest() != digest:
+            return
+        self.applications[name] = {"entry": hex(pc), "rtc_ticks": self.ticks}
+        if self.launcher and name == "UpgradeManager.exe":
+            ready = len(self.entries) == len(self.rom)
+            self.stop.append(LAUNCHER if ready else "incomplete ULC startup")
+            cpu.emu_stop()
 
     def psc(self, cpu, access, offset, value):
         if super().psc(cpu, access, offset, value):
@@ -183,7 +216,12 @@ class DesktopBoard(StartupBoard):
         self.touch_count += 1
 
     def refresh(self, cpu):
-        pixels = desktop_pixels(cpu) if self.taskbar and len(self.entries) == len(ENTRIES) else None
+        if self.launcher:
+            if self.ticks >= STARTUP_TICKS:
+                self.stop.append("ULC launcher startup limit")
+                cpu.emu_stop()
+            return
+        pixels = desktop_pixels(cpu) if self.taskbar and len(self.entries) == len(self.rom) else None
         if pixels and self.started is None and has_logo(pixels):
             self.started = self.ticks
         if self.started is not None and pixels:
@@ -202,7 +240,8 @@ class DesktopBoard(StartupBoard):
             cpu.emu_stop()
 
     def report(self):
-        info = {"os_booted": self.frame is not None, "rtc_ticks": self.ticks,
+        booted = len(self.entries) == len(self.rom) if self.launcher else self.frame is not None
+        info = {"os_booted": booted, "rtc_ticks": self.ticks, "applications": self.applications,
                 "entered": sorted(self.entries), "touch_samples": self.touch_count,
                 "explorer_taskbar": self.taskbar}
         if self.mmc:

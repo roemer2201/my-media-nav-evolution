@@ -285,6 +285,15 @@ class CommandTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("Traceback", result.stderr)
 
+    def test_launcher_requires_storage_and_excludes_usb_and_display(self):
+        cases = (([], "requires --storage"),
+                 (["--storage", "disk.img", "--usb", "stick.img"], "--usb is for desktop only"),
+                 (["--output", "file.png"], "--output is for desktop"))
+        for options, message in cases:
+            result = self.cli("launcher", "--input", "missing.bin", *options)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(message, result.stderr)
+
 
 @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_IMAGE"), "optional local firmware")
 class FirmwareTests(unittest.TestCase):

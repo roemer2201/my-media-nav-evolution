@@ -104,12 +104,15 @@ class Kernel:
         """Stop at an observed startup milestone or trace to a fault or limit."""
         if self.digest != NK_SHA256:
             raise ValueError("unknown NK.bin SHA-256, refusing to execute as 9.1.3")
-        if target not in ("boot", "boot-psc", "explore", "desktop"):
+        if target not in ("boot", "boot-psc", "explore", "desktop", "launcher"):
             raise ValueError("unknown kernel trace target")
-        desktop = target == "desktop"
+        launcher = target == "launcher"
+        if launcher and (storage is None or disk is not None or view is not None or capture is not None):
+            raise ValueError("launcher requires internal storage and runs without USB or display")
+        full_board = target in ("desktop", "launcher")
         extended = target != "boot"
         if budget is None:
-            if desktop:
+            if full_board:
                 budget = (1 << 60) if view else 1_500_000_000
             else:
                 budget = 180_000_000 if extended else 5_000_000
@@ -120,7 +123,7 @@ class Kernel:
         cpu.mem_map(0, RAM)
         cpu.mem_write(self.base - KSEG0, bytes(self.image))
         # Au13xx reset fixture: ready UART, stable oscillator, synthetic PLL.
-        # The desktop profile adds timer and IRQ delivery below.
+        # Both CE profiles add timer and IRQ delivery below.
         for addr, length in ((UART, 4096), (GPIC, 8192), (SYS, 4096)):
             cpu.mem_map(addr, length, uc.UC_PROT_READ | uc.UC_PROT_WRITE)
         cpu.mem_write(UART + 0x1c, b"\x60")
@@ -130,8 +133,8 @@ class Kernel:
         blocks = deque(maxlen=8)
         stop = []
         board = None
-        if desktop:
-            board = DesktopBoard(cpu, stop, disk, view, storage)
+        if full_board:
+            board = DesktopBoard(cpu, stop, disk, view, storage, launcher=launcher)
         elif extended:
             board = StartupBoard(cpu, stop)
         refills = 0
@@ -140,9 +143,13 @@ class Kernel:
         def registers(machine, access, addr, width, value, _):
             if addr == UART + 4 and access == uc.UC_MEM_WRITE:
                 output.append(value & 255)
-                if desktop and output.endswith(b"Explorer(V2.0) taskbar thread started.\r\n"):
+                if full_board and output.endswith(b"Explorer(V2.0) taskbar thread started.\r\n"):
                     board.taskbar = True
-                if len(output) >= (262144 if desktop else 16384):
+                if launcher and output.endswith(b"\n"):
+                    line = output.rsplit(b"\n", 2)[-2].strip()
+                    if line.startswith(b"[LAUNCHER] Launching failed."):
+                        stop.append(line.decode("ascii", "replace"))
+                if len(output) >= (262144 if full_board else 16384):
                     if view:
                         del output[:131072]  # an open window has no end, keep the recent log
                     else:
@@ -156,11 +163,11 @@ class Kernel:
                         stop.append(PSC_MILESTONE)
                     else:
                         stop.append("incomplete startup before PSC1")
-            elif desktop and GPIC <= addr < GPIC + 0x100:
+            elif full_board and GPIC <= addr < GPIC + 0x100:
                 board.interrupt(machine, access, addr, value)
-            elif desktop and addr == SYS + 0x58 and access == uc.UC_MEM_READ:
+            elif full_board and addr == SYS + 0x58 and access == uc.UC_MEM_READ:
                 machine.mem_write(addr, struct.pack("<I", board.ticks))
-            elif desktop and addr - SYS in (0x10, 0x50, 0x64):
+            elif full_board and addr - SYS in (0x10, 0x50, 0x64):
                 return
             elif extended and width == 4 and (addr - SYS in (0x20, 0x28)
                                               or (addr == SYS + 0x40 and access == uc.UC_MEM_READ)):
@@ -178,7 +185,7 @@ class Kernel:
             cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, registers,
                          begin=addr, end=addr + length - 1)
         # A Python callback per block dominates the longer run.
-        if not extended or (verbose and not desktop):
+        if not extended or (verbose and not full_board):
             cpu.hook_add(uc.UC_HOOK_BLOCK, lambda m, pc, n, _: blocks.append(hex(pc)))
         # Unicorn can reset PC to zero on translation failure. Capture the
         # effective store address before this known 9.1.3 instruction runs.
@@ -198,17 +205,17 @@ class Kernel:
             cpu.hook_add(uc.UC_HOOK_CODE, store_probe, begin=0x8012184c, end=0x8012184c)
             cpu.hook_add(uc.UC_HOOK_CODE, refill_probe, begin=0x8010442c, end=0x8010442c)
         try:
-            if desktop and view:
+            if full_board and view:
                 board.run_interactive(cpu, self.entry, budget)
             else:
-                timeout = 240_000_000 if desktop else 90_000_000 if extended else 10_000_000
+                timeout = 240_000_000 if full_board else 90_000_000 if extended else 10_000_000
                 cpu.emu_start(self.entry, 0, timeout=timeout, count=budget)
         except uc.UcError as error:
             stop.append(str(error))
         report = {"stop": stop[0] if stop else "execution limit or early exit",
                   "pc": hex(cpu.reg_read(UC_MIPS_REG_PC)), "last_blocks": list(blocks),
                   "uart": output.decode("ascii", "replace"), "os_booted": False}
-        if desktop:
+        if full_board:
             report.update(board.report())
             if capture and board.frame:
                 capture(board.frame)
