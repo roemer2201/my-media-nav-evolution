@@ -174,6 +174,53 @@ class BoardTests(unittest.TestCase):
                 self.assertEqual(cpu.reg_read(reg.UC_MIPS_REG_T1), 90)
                 self.assertEqual(cpu.mem_read(GPIC + 0x34, 4), words(42))
 
+    def test_dma_during_protection_and_mapping_faults(self):
+        from desktop import GPIC
+        from usb import dma_write
+        address = GPIC + 0x30
+        for write in (False, True):
+            for mapped in (False, True):
+                for recover in (False, True):
+                    with self.subTest(write=write, mapped=mapped, recover=recover):
+                        cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+                        cpu.mem_map(0, 0x200000)
+                        if mapped:
+                            cpu.mem_map(GPIC, 4096, uc.UC_PROT_READ if write else uc.UC_PROT_WRITE)
+                            cpu.mem_write(address, words(90))
+                        faults = []
+
+                        def fault(machine, access, addr, width, value, _):
+                            faults.append(access)
+                            if recover:
+                                if mapped:
+                                    machine.mem_protect(GPIC, 4096, uc.UC_PROT_ALL)
+                                else:
+                                    machine.mem_map(GPIC, 4096)
+                                machine.mem_write(address, words(90))
+                            dma_write(machine, 0x100000, bytes(512))
+                            return recover
+
+                        cpu.hook_add(uc.UC_HOOK_MEM_INVALID, fault, begin=address, end=address + 3)
+                        code = words(0x3c08b020, 0x240a002a, 0xad0a0030 if write else 0x8d090030)
+                        cpu.mem_write(0x1000, code)
+                        start = KSEG0 + 0x1000
+                        if recover:
+                            cpu.emu_start(start, start + len(code), count=8)
+                            self.assertEqual(cpu.mem_read(address, 4), words(42 if write else 90))
+                            if not write:
+                                self.assertEqual(cpu.reg_read(reg.UC_MIPS_REG_T1), 90)
+                        else:
+                            with self.assertRaises(uc.UcError) as error:
+                                cpu.emu_start(start, start + len(code), count=8)
+                            if mapped:
+                                expected = uc.UC_ERR_WRITE_PROT if write else uc.UC_ERR_READ_PROT
+                                self.assertEqual(cpu.mem_read(address, 4), words(90))
+                            else:
+                                expected = uc.UC_ERR_WRITE_UNMAPPED if write else uc.UC_ERR_READ_UNMAPPED
+                            self.assertEqual(error.exception.errno, expected)
+                        self.assertEqual(len(faults), 1)
+                        self.assertEqual(cpu.mem_read(0x100030, 4), words(0))
+
     def test_com2_burst_shares_timer(self):
         from desktop import DesktopBoard, GPIC
         cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)

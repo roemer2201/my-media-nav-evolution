@@ -69,7 +69,10 @@ startup log from a compatible unit, if available.
 
 The [interrupt tests](lab.md#interrupt-scheduling-and-mmc-status) reproduce
 RTC starvation under continuous COM2 and MMC load. Limit repeated peripheral
-interrupts and keep deferred USB requests eligible.
+interrupts and keep deferred USB requests eligible. Verify all nine-slot
+windows under contention for COM2. Recheck translations after DMA in memory
+and fault callbacks. The strict clock alternation control passed on both
+library versions, leaving the historical native crash unexplained.
 DMA completion now preserves command ready until acknowledged. The lost
 status bit was reproduced in a synthetic transfer only. Compare the model
 with hardware timing if a passive trace becomes available.

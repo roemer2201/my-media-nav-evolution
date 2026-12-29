@@ -222,13 +222,14 @@ class DesktopBoard(StartupBoard):
             self.serial_wait = self.serial_wait + 1 if serial else 0
             if clock and (self.device_run >= 3 or (serial and self.previous_irq in (UART_IRQ, 90))):
                 self.irq = 84
+            elif self.serial_wait >= SERIAL_SLOTS:
+                # The mandatory clock above may still take this opportunity.
+                self.irq = UART_IRQ
             elif (self.buttons and self.sample is None and self.enabled_irqs & 8
                   and self.ticks >= self.last_touch + 75):
                 self.sample = self.buttons.popleft()
                 self.last_touch = self.ticks
                 self.irq = 67
-            elif self.serial_wait > SERIAL_SLOTS:
-                self.irq = UART_IRQ  # storage and USB must not hold back COM2
             elif usb:
                 self.irq = 90
             else:

@@ -185,7 +185,9 @@ a repeated UART1, SD0 or DMA source yields to IRQ 84. A mixed burst can
 occupy up to three consecutive slots to keep short command and DMA
 sequences together. If a scheduled USB slot is taken by the clock,
 the board rechecks the pending USB request on the next tick. A pending COM2
-interrupt waits for at most eight busy slots, then precedes storage and USB.
+interrupt gets priority over touch, storage and USB on its eighth
+consecutive pending slot. One mandatory RTC slot can delay it to the ninth.
+The contention test checks every nine-slot window, including the last one.
 This is a lab scheduling policy. Hardware priority and timing are unknown.
 
 The firmware-free MIPS driver in `make -C lab check-board` sends 738 bytes
@@ -208,8 +210,20 @@ Unicorn kept using a TLB entry looked up before a memory hook, although DMA
 in that hook can refill the same slot. The guest then read a wrong interrupt
 number, or the host access failed. One in 256 RAM pages shares the slot of the
 interrupt controller. The [board patch](../lab/unicorn-mips.patch) now looks
-the entry up again. A test without firmware reproduces the wrong read. Whether
-it also explains that particular crash has not been confirmed.
+the entry up again. A firmware-free MIPS test reproduced the read of zero
+instead of IRQ 90 with the original library. A second test also reproduced
+a wrong load and a misdirected store after a protection callback restored
+access and performed DMA. The patch checks the live translation on return
+from successful protection and unmapped handlers too. Unhandled faults
+still return the original read/write protection or unmapped errors.
+
+For a separate 9.1.3 control, the combined MMC/USB desktop test used a
+local scheduling variant forcing one RTC slot immediately after every
+device interrupt. Both the original and patched libraries passed, with
+and without USB deferral. The two historical failures were native crashes
+in emu_start. The transient implementation was not preserved. The TLB
+defect is demonstrated independently, but the cause of those crashes
+remains unconfirmed. The strict variant is not the shipped scheduler.
 
 ### Trace the LG launcher
 

@@ -111,13 +111,15 @@ class SerialTests(unittest.TestCase):
         self.board.usb = Mock(enabled=1, pending=1)
         self.board.mmc = Mock()
         self.board.mmc.interrupt.side_effect = [75, 89] * 200
+        self.board.buttons.extend([(7, 1, 1)] * 8)
         delivered = []
         for tick in range(1, 401):
             self.cpu.reg_read.return_value = tick
             delivered.append(self.interrupt(0x30))
+            self.board.sample = None
             self.interrupt(0x20 + (delivered[-1] // 32) * 4, 1 << (delivered[-1] % 32))
-        for source, slots in ((84, 4), (90, 8), (17, 12)):
-            for start in range(0, 400 - slots):
+        for source, slots in ((84, 4), (90, 8), (17, 9)):
+            for start in range(0, len(delivered) - slots + 1):
                 self.assertIn(source, delivered[start:start + slots], (source, start))
         self.assertGreater(delivered.count(75) + delivered.count(89), 100)
 
