@@ -192,7 +192,13 @@ sequences together. If a scheduled USB slot is taken by the clock,
 the board rechecks the pending USB request on the next tick. A pending COM2
 interrupt gets priority over touch, storage and USB on its eighth
 consecutive pending slot. One mandatory RTC slot can delay it to the ninth.
-The contention test checks every nine-slot window, including the last one.
+COM4 no longer takes odd slots before this decision. Its pending count
+also rises across other devices' slots. At eight it precedes USB and MMC
+but still yields to mandatory RTC, overdue COM2 and a due touch sample.
+An offline regression checks every sliding window over 900 acknowledged
+interrupts with both UARTs, RTC, touch and alternating SD0/DMA. It repeats
+with USB enabled and with USB plus continuous DMA (IRQ 89). The previous
+COM4 shortcut failed all three cases.
 This is a lab scheduling policy. Hardware priority and timing are unknown.
 
 The firmware-free MIPS driver in `make -C lab check-board` sends 738 bytes
@@ -435,7 +441,7 @@ experiment also supplies the following board resources, only in this mode.
   at 0x286cc points to 0x5f914. Writes at 0x28a8c, 0x28ac4 and 0x28af8 sent
   109 bytes on UART3. Without transmitter interrupts the call had not returned
   by tick 246000. With IRQ 27 enabled it returned at 0x246c0 after eight
-  acknowledged interrupts. The model reserves even slots for other sources.
+  acknowledged interrupts. COM4 now shares the interrupt scheduler.
 - The AppMain wrapper returned 1 at 0x24c28 even in a run that did not
   reach AppMain entry by tick 260608. `au16550_dma.dll` reads UART0 IIR
   at 0xc0831724-0xc083172c and checks bit 0 at 0xc0831734. Zero selects

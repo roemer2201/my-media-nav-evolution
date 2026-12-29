@@ -123,6 +123,43 @@ class SerialTests(unittest.TestCase):
                 self.assertIn(source, delivered[start:start + slots], (source, start))
         self.assertGreater(delivered.count(75) + delivered.count(89), 100)
 
+    def test_com4_cannot_bypass_other_pending_sources(self):
+        # All devices remain busy. Acknowledge each IRQ through its own bank.
+        for with_usb, dma_only in ((False, False), (True, False), (True, True)):
+            with self.subTest(usb=with_usb, dma_only=dma_only):
+                self.board = DesktopBoard(self.cpu, [], None, None, profile="services")
+                self.interrupt(0x48, (1 << 20) | (1 << 11) | (1 << 25) | (1 << 26) | 8)
+                self.interrupt(0x40, (1 << IRQ) | (1 << 27))
+                self.enable(7)
+                self.board.com4 = Mock(pending=True)
+                self.board.mmc = Mock()
+                if dma_only:
+                    self.board.mmc.interrupt.return_value = 89
+                else:
+                    self.board.mmc.interrupt.side_effect = [75, 89] * 500
+                self.board.usb = Mock(enabled=1, pending=with_usb)
+                self.board.buttons.extend([(7, 100, 100)] * 16)
+                delivered = []
+                for tick in range(1, 901):
+                    self.cpu.reg_read.return_value = tick
+                    source = self.interrupt(0x30)
+                    delivered.append(source)
+                    self.interrupt(0x20 + (source // 32) * 4, 1 << (source % 32))
+                    self.assertIsNone(self.board.irq)
+                    if source == 67:
+                        self.assertIsNotNone(self.board.sample)
+                        self.board.sample = None
+                limits = {84: 4, 17: 9, 27: 12, 75: 32, 89: 32, 67: 80}
+                if dma_only:
+                    del limits[75]
+                if with_usb:
+                    limits[90] = 8
+                else:
+                    self.assertNotIn(90, delivered)
+                for source, width in limits.items():
+                    for start in range(len(delivered) - width + 1):
+                        self.assertIn(source, delivered[start:start + width], (source, start))
+
     def test_service_entry_alone_is_insufficient(self):
         self.board.applications = {"UpgradeManager.exe": {"rtc_ticks": 1},
                                    "MicomManager.exe": {"rtc_ticks": 2}}

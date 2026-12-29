@@ -94,6 +94,7 @@ class DesktopBoard(StartupBoard):
         self.device_run = 0
         self.usb_deferred = False
         self.serial_wait = 0
+        self.com4_wait = 0
         self.frame = None
         self.started = None
         self.taskbar = False
@@ -224,7 +225,7 @@ class DesktopBoard(StartupBoard):
                 write32(cpu, addr, 1)  # DMA channel halted
 
     def interrupt(self, cpu, access, addr, value):
-        """Share IP2 across RTC, UART1, touch, USB, SD0 and descriptor DMA."""
+        """Share IP2 across RTC, UART1, UART3, touch, USB, SD0 and descriptor DMA."""
         offset = addr - GPIC
         if access == uc.UC_MEM_WRITE:
             if offset == 0x40:
@@ -247,12 +248,6 @@ class DesktopBoard(StartupBoard):
             write32(cpu, addr, 8)
         elif offset == 0x30:
             self.ticks = cpu.reg_read(TICKS)
-            # COM4 can request odd slots only. Leave even slots to the
-            # regular scheduler, including USB polling and display refresh.
-            if self.com4 and self.ticks & 1 and self.bank0 & (1 << IRQ3) and self.com4.pending:
-                self.irq = IRQ3
-                write32(cpu, addr, self.irq)
-                return
             if self.ticks % 8 == 0:
                 self.usb.poll(cpu)
             if self.ticks % 32 == 0:
@@ -263,7 +258,9 @@ class DesktopBoard(StartupBoard):
             usb = ((self.ticks % 4 == 0 or self.usb_deferred)
                    and self.enabled_irqs & (1 << 26) and self.usb.pending & self.usb.enabled)
             serial = self.bank0 & (1 << UART_IRQ) and self.com2.pending
+            auxiliary = self.com4 and self.bank0 & (1 << IRQ3) and self.com4.pending
             self.serial_wait = self.serial_wait + 1 if serial else 0
+            self.com4_wait = self.com4_wait + 1 if auxiliary else 0
             if clock and (self.device_run >= 3 or (serial and self.previous_irq in (UART_IRQ, 90))):
                 self.irq = 84
             elif self.serial_wait >= SERIAL_SLOTS:
@@ -274,16 +271,24 @@ class DesktopBoard(StartupBoard):
                 self.sample = self.buttons.popleft()
                 self.last_touch = self.ticks
                 self.irq = 67
+            # COM4 also competes for a slot. An early return on odd ticks
+            # used to hide these ticks from the clock and other devices.
+            elif self.com4_wait >= SERIAL_SLOTS:
+                self.irq = IRQ3
             elif usb:
                 self.irq = 90
             else:
                 self.irq = self.mmc.interrupt(cpu, self.enabled_irqs) if self.mmc else 84
                 if self.irq == 84 and serial:
                     self.irq = UART_IRQ
+                elif self.irq == 84 and auxiliary and self.ticks & 1:
+                    self.irq = IRQ3
                 if clock and self.irq == self.previous_irq:
                     self.irq = 84
             if self.irq == UART_IRQ:
                 self.serial_wait = 0
+            if self.irq == IRQ3:
+                self.com4_wait = 0
             self.usb_deferred = bool(usb and self.irq != 90)
             self.device_run = 0 if self.irq == 84 else self.device_run + 1
             self.previous_irq = self.irq

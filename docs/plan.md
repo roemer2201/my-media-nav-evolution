@@ -89,7 +89,10 @@ startup log from a compatible unit, if available.
 The [interrupt tests](lab.md#interrupt-scheduling-and-mmc-status) reproduce
 RTC starvation under continuous COM2 and MMC load. Limit repeated peripheral
 interrupts and keep deferred USB requests eligible. Verify all nine-slot
-windows under contention for COM2. Recheck translations after DMA in memory
+windows under contention for COM2. COM4 participates in the same scheduler.
+The joint regression includes touch, both MMC sources and USB, with a
+separate sustained DMA run. USB in the LG profile still needs a guest test.
+Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.
 DMA completion now preserves command ready until acknowledged. The lost
