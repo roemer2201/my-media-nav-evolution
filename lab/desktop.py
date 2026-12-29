@@ -377,6 +377,7 @@ class DesktopBoard(StartupBoard):
         if self.micom:
             info["micom"] = {"synthetic": True, "mode": self.micom.mode,
                              "polls": self.micom.polls, "replies": self.micom.replies,
+                             "io_status_reads": self.micom.io_status_reads,
                              "periodic_polls": self.micom.periodic_polls,
                              "periodic_acks": self.micom.periodic_acks,
                              "checkpoints": self.checkpoints, "home_ticks": self.started}
