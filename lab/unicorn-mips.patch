@@ -1,5 +1,13 @@
+diff --git a/include/uc_priv.h b/include/uc_priv.h
+index c3132dc..836c5db 100644
+--- a/include/uc_priv.h
++++ b/include/uc_priv.h
+@@ -370,2 +370,3 @@ struct uc_struct {
+     size_t emu_count;   // save counter of uc_emu_start()
++    size_t board_deadline; // emu_counter of the next board interrupt, 0 = off
+
 diff --git a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
-index 77168f3..fc7b94f 100644
+index 77168f3..76a6a63 100644
 --- a/qemu/accel/tcg/cpu-exec.c
 +++ b/qemu/accel/tcg/cpu-exec.c
 @@ -390,2 +390,15 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
@@ -22,12 +30,12 @@ index 77168f3..fc7b94f 100644
 
 +#if defined(TARGET_MIPS) && !defined(TARGET_MIPS64) && !defined(TARGET_WORDS_BIGENDIAN)
 +    CPUMIPSState *env = &(MIPS_CPU(cpu)->env);
-+    if (env->board_period && cpu->uc->emu_counter >= env->board_deadline &&
++    if (env->board_period && cpu->uc->emu_counter >= cpu->uc->board_deadline &&
 +        !(env->hflags & MIPS_HFLAG_BMASK)) {
 +        env->CP0_Cause |= 1U << 10;
 +        if (cc->cpu_exec_interrupt(cpu, CPU_INTERRUPT_HARD)) {
 +            env->board_ticks++;
-+            env->board_deadline = cpu->uc->emu_counter + env->board_period;
++            cpu->uc->board_deadline = cpu->uc->emu_counter + env->board_period;
 +            *last_tb = NULL;
 +        }
 +    }
@@ -50,14 +58,13 @@ index e3600c2..8ee1f32 100644
 +    env->CP0_Count = arg1 - (uint32_t)env->uc->emu_counter * 56u;
  }
 diff --git a/qemu/target/mips/cpu.h b/qemu/target/mips/cpu.h
-index 95f6bf5..86639d4 100644
+index 95f6bf5..34f3943 100644
 --- a/qemu/target/mips/cpu.h
 +++ b/qemu/target/mips/cpu.h
-@@ -737,2 +737,6 @@ struct CPUMIPSState {
+@@ -737,2 +737,5 @@ struct CPUMIPSState {
      uint32_t CP0_BadInstrX;
 +    /* Optional external board clock, disabled on reset. */
 +    uint32_t board_period;
-+    uint64_t board_deadline;
 +    uint32_t board_ticks;
  /*
 diff --git a/qemu/target/mips/translate.c b/qemu/target/mips/translate.c
@@ -89,7 +96,7 @@ index 3e395c7..7636b65 100644
 +        .CP0_Config1 = MIPS_CONFIG1 | (1 << CP0C1_FP) | (31 << CP0C1_MMU) |
                         (0 << CP0C1_IS) | (3 << CP0C1_IL) | (1 << CP0C1_IA) |
 diff --git a/qemu/target/mips/unicorn.c b/qemu/target/mips/unicorn.c
-index 7785265..95265c1 100644
+index 7785265..83e7e80 100644
 --- a/qemu/target/mips/unicorn.c
 +++ b/qemu/target/mips/unicorn.c
 @@ -94,2 +94,16 @@ uc_err reg_read(void *_env, int mode, unsigned int regid, void *value,
@@ -115,6 +122,21 @@ index 7785265..95265c1 100644
 +            CHECK_REG_TYPE(mipsreg_t);
 +            env->board_period = *(mipsreg_t *)value;
 +            env->CP0_Cause &= ~(1U << 10);
-+            env->board_deadline = env->uc->emu_counter + env->board_period;
++            env->uc->board_deadline = env->board_period ? env->uc->emu_counter + env->board_period : 0;
 +            break;
          case UC_MIPS_REG_CP0_STATUS:
+diff --git a/uc.c b/uc.c
+index 75b89a0..b471cba 100644
+--- a/uc.c
++++ b/uc.c
+@@ -1047,4 +1047,10 @@ static void hook_count_cb(struct uc_struct *uc, uint64_t address, uint32_t size,
+     uc->emu_counter++;
+     // printf(":: emu counter = %u, at %lx\n", uc->emu_counter, address);
++    /* A guest loop can stay in chained blocks forever. Leave them when the
++     * board interrupt is due and retry while the guest has it masked. */
++    if (uc->board_deadline && uc->emu_counter >= uc->board_deadline &&
++        !((uc->emu_counter - uc->board_deadline) & 63)) {
++        uc->cpu->icount_decr_ptr->u16.high = -1;
++    }
+
+     if (uc->emu_counter > uc->emu_count) {

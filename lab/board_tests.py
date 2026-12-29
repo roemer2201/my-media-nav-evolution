@@ -126,6 +126,47 @@ class BoardTests(unittest.TestCase):
         self.assertTrue(self.cpu.reg_read(reg.UC_MIPS_REG_S0) & 0x400)
         self.assertGreater(self.cpu.reg_read(TICKS), 0)
 
+    def timer(self, period, *code):
+        """Prepare a fresh machine whose handler only acknowledges the timer."""
+        from desktop import TICKS
+        self.setUp()
+        self.cpu.mem_map(0x10200000, 4096)
+        self.cpu.hook_add(uc.UC_HOOK_MEM_READ, lambda cpu, *_: cpu.reg_write(TICKS, period),
+                          begin=0x10200030, end=0x10200033)
+        self.cpu.mem_write(0x180, words(0x3c1ab020, 0x8f5b0030, 0x42000018))  # lui k0 / lw k1 / eret
+        self.cpu.mem_write(0x1000, words(*code))
+        self.cpu.reg_write(reg.UC_MIPS_REG_CP0_STATUS, 0x401)
+        self.cpu.reg_write(TICKS, period)
+        return lambda: self.cpu.reg_read(TICKS)
+
+    def test_timer_interrupts_chained_loops(self):
+        # Guest code can loop in translated blocks without a memory hook,
+        # system call or exception. The timer must still get through.
+        for name, code in {"spin": (0x1000ffff, 0),
+                           "wait for flag": (0x3c088000, 0x8d093000, 0x1120fffe, 0),
+                           "calls": (0x0c000404, 0, 0x1000fffd, 0, 0x03e00008, 0x24420001)}.items():
+            with self.subTest(loop=name):
+                ticks = self.timer(6000, *code)
+                self.cpu.emu_start(KSEG0 + 0x1000, 0, count=600_000)
+                self.assertGreaterEqual(ticks(), 95)
+
+    def test_timer_preserves_interrupted_code(self):
+        # Mix t0, t1 and t3, count with ll/sc and use both branch delay slots.
+        code = (0x01285821, 0x01695826, 0x01680019, 0x00004012, 0x00294a02, 0x25080003,
+                0xc20c0000, 0x258c0001, 0xe20c0000, 0x1180fffc, 0xae080004,
+                0x2631ffff, 0x1620fff3, 0x25290007, 0)
+        results = []
+        for period in (0, 17, 64, 97):
+            ticks = self.timer(period, *code)
+            for name, value in (("T0", 0x1234567), ("T1", 0x89abcdef), ("S0", KSEG0 + 0x3000), ("S1", 5000)):
+                self.cpu.reg_write(getattr(reg, "UC_MIPS_REG_" + name), value)
+            self.cpu.emu_start(KSEG0 + 0x1000, KSEG0 + 0x1000 + 4 * len(code), count=1_000_000)
+            self.assertEqual(ticks() > 500, period > 0)
+            results.append([bytes(self.cpu.mem_read(0x3000, 8))] + [
+                self.cpu.reg_read(getattr(reg, "UC_MIPS_REG_" + name)) for name in ("T0", "T1", "T3", "S1")])
+        self.assertEqual(results[0][0][:4], words(5000))
+        self.assertEqual(results[1:], results[:1] * 3)
+
     def test_nested_exception_stops(self):
         self.cpu.mem_write(0, words(0x8d090000))  # another unmapped lw in the vector
         with self.assertRaises(uc.UcError) as raised:

@@ -362,10 +362,12 @@ hardware. The short `boot` and `bench` traces still stop at OEMInit with
   106 records, entry 0x80100004, 1,934 named user COREDLL exports.
 - The guest handles the write to 0xd001fef8 through its TLB refill vector.
   The board build uses a 32-entry TLB, exception delivery, branch delay
-  handling, synthetic CP0 Count and interrupts. With an extracted kernel,
-  `MEDIANAV_LAB_INPUT="${NK}" make -C lab boot-psc` tests startup through the
-  PSC1 SPI initialization message. The diagnostic `explore` profile only
-  implements the early board and exits nonzero at an unsupported operation.
+  handling, synthetic CP0 Count and interrupts. The timer is due after 6,000
+  guest instructions and also interrupts loops that only compute or wait.
+  With an extracted kernel, `MEDIANAV_LAB_INPUT="${NK}" make -C lab boot-psc`
+  tests startup through the PSC1 SPI initialization message. The diagnostic
+  `explore` profile only implements the early board and exits nonzero at an
+  unsupported operation.
 - The desktop profile sets the boot argument `bRunExplorer=1` in RAM. It
   checks entry into GWES, the LCD driver and Explorer using both virtual and
   physical addresses, the serial taskbar message and a known banner hash in
@@ -394,7 +396,10 @@ Launching `\Storage Card4\NNG\nngnavi.exe` reached the same entry point
 and was followed by writes to Storage Card2 and Storage Card4. The test
 stalled with Explorer still visible. The serial log reported that
 `SPI_GETBOOTMENAME` was unsupported during a device information request.
-The cause of the stall is unknown. The tested update has no `NNG/content/map`
+The cause of the stall is unknown. At that time the emulator did not deliver
+timer interrupts to a guest loop without system calls or device access, so one
+busy thread could halt the whole guest. The navigation test has not been
+repeated since that was corrected. The tested update has no `NNG/content/map`
 files. Neither map display nor routing has been confirmed.
 
 ### What the Bluetooth test proves
