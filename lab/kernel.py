@@ -100,15 +100,20 @@ class Kernel:
             exports[base + key] = self.image[offset:end].decode("ascii")
         return exports
 
-    def trace(self, budget=None, *, target="boot", verbose=False, disk=None, view=None, capture=None, storage=None):
+    def trace(self, budget=None, *, target="boot", verbose=False, disk=None, view=None, capture=None,
+              storage=None, micom=None, capture_com2=None):
         """Stop at an observed startup milestone or trace to a fault or limit."""
         if self.digest != NK_SHA256:
             raise ValueError("unknown NK.bin SHA-256, refusing to execute as 9.1.3")
         if target not in ("boot", "boot-psc", "explore", "desktop", "launcher", "services"):
             raise ValueError("unknown kernel trace target")
         launcher = target in ("launcher", "services")
-        if launcher and (storage is None or disk is not None or view is not None or capture is not None):
-            raise ValueError(f"{target} requires internal storage and runs without USB or display")
+        if target != "services" and (micom is not None or capture_com2 is not None):
+            raise ValueError("COM2 diagnostics require services")
+        if launcher and (storage is None or disk is not None):
+            raise ValueError(f"{target} requires internal storage and runs without USB")
+        if launcher and micom != "boot" and (view is not None or capture is not None):
+            raise ValueError("ULC display requires services --micom boot")
         full_board = launcher or target == "desktop"
         extended = target != "boot"
         if budget is None:
@@ -135,6 +140,9 @@ class Kernel:
         board = None
         if full_board:
             board = DesktopBoard(cpu, stop, disk, view, storage, profile=target)
+            board.com2.capture = capture_com2
+            if micom is not None:
+                board.enable_micom(cpu, micom)
         elif extended:
             board = StartupBoard(cpu, stop)
         refills = 0

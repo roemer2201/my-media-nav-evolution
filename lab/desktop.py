@@ -6,12 +6,12 @@ import threading
 from collections import deque
 
 import unicorn as uc
-from unicorn.mips_const import UC_MIPS_REG_ENDING
+from unicorn.mips_const import UC_MIPS_REG_ENDING, UC_MIPS_REG_V0
 
 from board import StartupBoard
 from mmc import MMC, SD, TX, RX
 from startup import StartupFiles
-from uart import IRQ as UART_IRQ, Transmitter
+from uart import IRQ as UART_IRQ, IRQ3, NO_INTERRUPT, UART0, UART3, Transmitter
 from usb import EHCI, Host, read32, write32
 
 GPIC, SYS, LCD, VIDEO = 0x10200000, 0x10900000, 0x15000000, 0x30000000
@@ -22,6 +22,8 @@ STARTUP_TICKS = 240000  # about the instruction budget of a headless boot
 DESKTOP = "Windows CE Explorer desktop rendered"
 LAUNCHER = "ULC launcher reached the UpgradeManager.exe entry point"
 SERVICES = "ULC startup reached MicomManager.exe and serviced COM2 transmission"
+HOME = "ULC reached AppMain.exe and rendered the LG home screen with synthetic MICOM"
+HOME_DIGEST = "7b25a107f8de66fb91bc360db178d27328f598ac53c7402f837b566a98333e07"
 OBSERVE_TICKS = 32768
 SERIAL_SLOTS = 8  # longest wait of a pending COM2 interrupt under load
 DISPLAY_ENTRIES = {
@@ -36,10 +38,24 @@ LAUNCHER_ENTRIES = {**DISPLAY_ENTRIES, 0x12d84: (0xe60d84, "ulc_launcher.exe")}
 APPLICATIONS = {
     0x2be20: ("UpgradeManager.exe", "9f32c3a4644f542afaa34c4695a6a70c8f888ea17765469fa1c1c430c1e50a7a"),
     0x53f44: ("MicomManager.exe", "46caf1b4029e0227b87efcadaed399e614afdf88f715c71be24bccb57a5b1cb0"),
+    0x8aa58: ("Blue.exe", "a7739c16b86c2544994e4538483bf0d3c12ef16406acb508d5d4bf2e7589454d"),
     0x1356d4: ("AppMain.exe", "0d747135e9a7c3dba71deb0d584eee6d08d5724c5bf9508a20f4ef6cc2fdb9c6"),
     0x25dc0: ("MgrUSB.exe", "1e74e741ab164745c6ee159a971f21d8bc59ca714ca69b427aebe3f614bb4356"),
     0xae9920: ("nngnavi.exe", "6969dc1f4699b8010da4bf0e7c5f8f0c15848a5e3b2a0e503f422d7a4a1d67a0"),
 }
+
+
+def matches_code(cpu, digest):
+    # A TLB translation is valid only for the current page.
+    physical = cpu.reg_read(PC_PHYS)
+    if not 0 < physical < 0x10000000 or (physical & 4095) > 4096 - 128:
+        return False
+    return hashlib.sha256(cpu.mem_read(physical, 128)).hexdigest() == digest
+
+
+def has_home(pixels):
+    # All six 9.1.3 English tiles, excluding clock and status bar.
+    return hashlib.sha256(pixels[116 * 1600:398 * 1600]).hexdigest() == HOME_DIGEST
 
 
 def desktop_pixels(cpu):
@@ -78,6 +94,7 @@ class DesktopBoard(StartupBoard):
         self.device_run = 0
         self.usb_deferred = False
         self.serial_wait = 0
+        self.com4_wait = 0
         self.frame = None
         self.started = None
         self.taskbar = False
@@ -99,6 +116,10 @@ class DesktopBoard(StartupBoard):
         write32(cpu, LCD + 0x48, 4)  # shutdown complete before panel re-init
         self.usb = Host(cpu, disk)
         self.com2 = Transmitter(cpu)
+        self.com4 = None
+        self.micom = None
+        self.checkpoints = {}
+        self.nor = None
         self.mmc = MMC(storage) if storage is not None else None
         # 9.1.3 reads bRunExplorer from the bootloader's argument block.
         # This is RAM below the image, never a change to the NK records.
@@ -113,6 +134,28 @@ class DesktopBoard(StartupBoard):
             self.files = StartupFiles(cpu, PC_PHYS, self.applications)
         cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, self.devices,
                      begin=0x10600000, end=0x14021fff)
+
+    def enable_micom(self, cpu, mode):
+        from micom import Micom, SITES
+        self.micom = Micom(mode)
+        for pc in SITES:
+            cpu.hook_add(uc.UC_HOOK_CODE, self.manager_site, begin=pc, end=pc)
+        if mode == "boot":
+            from nor import SettingsFlash
+            self.nor = SettingsFlash(cpu)
+            self.com4 = Transmitter(cpu, UART3)
+            # UART0 has no Bluetooth peer. Zero would signal a modem event.
+            write32(cpu, UART0 + 12, NO_INTERRUPT)
+
+    def manager_site(self, cpu, pc, width, _):
+        from micom import SITES
+        name, digest = SITES[pc]
+        if self.com2.peer is None or name in self.checkpoints or not matches_code(cpu, digest):
+            return
+        site = {"pc": hex(pc), "rtc_ticks": self.ticks}
+        if name == "appmain_return":
+            site["result"] = cpu.reg_read(UC_MIPS_REG_V0)
+        self.checkpoints[name] = site
 
     def run_interactive(self, cpu, entry, budget, stall_seconds=30):
         """Stop an unresponsive guest even when it no longer polls the window."""
@@ -147,15 +190,11 @@ class DesktopBoard(StartupBoard):
 
     def application(self, cpu, pc, width, _):
         name, digest = APPLICATIONS[pc]
-        if name in self.applications:
-            return
-        physical = cpu.reg_read(PC_PHYS)
-        # A TLB translation is valid only for the current page.
-        if not 0 < physical < 0x10000000 or (physical & 4095) > 4096 - 128:
-            return
-        if hashlib.sha256(cpu.mem_read(physical, 128)).hexdigest() != digest:
+        if name in self.applications or not matches_code(cpu, digest):
             return
         self.applications[name] = {"entry": hex(pc), "rtc_ticks": self.ticks}
+        if name == "MicomManager.exe" and self.micom:
+            self.com2.peer = self.micom
         if self.launcher and name == "UpgradeManager.exe":
             ready = len(self.entries) == len(self.rom)
             if ready and self.services:
@@ -186,7 +225,7 @@ class DesktopBoard(StartupBoard):
                 write32(cpu, addr, 1)  # DMA channel halted
 
     def interrupt(self, cpu, access, addr, value):
-        """Share IP2 across RTC, UART1, touch, USB, SD0 and descriptor DMA."""
+        """Share IP2 across RTC, UART1, UART3, touch, USB, SD0 and descriptor DMA."""
         offset = addr - GPIC
         if access == uc.UC_MEM_WRITE:
             if offset == 0x40:
@@ -219,7 +258,9 @@ class DesktopBoard(StartupBoard):
             usb = ((self.ticks % 4 == 0 or self.usb_deferred)
                    and self.enabled_irqs & (1 << 26) and self.usb.pending & self.usb.enabled)
             serial = self.bank0 & (1 << UART_IRQ) and self.com2.pending
+            auxiliary = self.com4 and self.bank0 & (1 << IRQ3) and self.com4.pending
             self.serial_wait = self.serial_wait + 1 if serial else 0
+            self.com4_wait = self.com4_wait + 1 if auxiliary else 0
             if clock and (self.device_run >= 3 or (serial and self.previous_irq in (UART_IRQ, 90))):
                 self.irq = 84
             elif self.serial_wait >= SERIAL_SLOTS:
@@ -230,16 +271,24 @@ class DesktopBoard(StartupBoard):
                 self.sample = self.buttons.popleft()
                 self.last_touch = self.ticks
                 self.irq = 67
+            # COM4 also competes for a slot. An early return on odd ticks
+            # used to hide these ticks from the clock and other devices.
+            elif self.com4_wait >= SERIAL_SLOTS:
+                self.irq = IRQ3
             elif usb:
                 self.irq = 90
             else:
                 self.irq = self.mmc.interrupt(cpu, self.enabled_irqs) if self.mmc else 84
                 if self.irq == 84 and serial:
                     self.irq = UART_IRQ
+                elif self.irq == 84 and auxiliary and self.ticks & 1:
+                    self.irq = IRQ3
                 if clock and self.irq == self.previous_irq:
                     self.irq = 84
             if self.irq == UART_IRQ:
                 self.serial_wait = 0
+            if self.irq == IRQ3:
+                self.com4_wait = 0
             self.usb_deferred = bool(usb and self.irq != 90)
             self.device_run = 0 if self.irq == 84 else self.device_run + 1
             self.previous_irq = self.irq
@@ -259,8 +308,18 @@ class DesktopBoard(StartupBoard):
         self.sample = None
         self.touch_count += 1
 
+    def appmain_ready(self):
+        # A successful CreateProcessW alone does not establish entry or rendering.
+        upgrade = self.applications.get("UpgradeManager.exe")
+        manager = self.applications.get("MicomManager.exe")
+        app = self.applications.get("AppMain.exe")
+        return (upgrade and manager and app
+                and upgrade["rtc_ticks"] < manager["rtc_ticks"] < app["rtc_ticks"]
+                and self.com2.sent and self.com2.acknowledged and self.com2.received)
+
     def refresh(self, cpu):
-        if self.launcher:
+        home = self.micom and self.micom.mode == "boot"
+        if self.launcher and not home:
             manager = self.applications.get("MicomManager.exe")
             if self.services and manager and self.ticks >= manager["rtc_ticks"] + OBSERVE_TICKS:
                 upgrade = self.applications.get("UpgradeManager.exe")
@@ -274,8 +333,13 @@ class DesktopBoard(StartupBoard):
                 self.stop.append("ULC launcher startup limit")
                 cpu.emu_stop()
             return
-        pixels = desktop_pixels(cpu) if self.taskbar and len(self.entries) == len(self.rom) else None
-        if pixels and self.started is None and has_logo(pixels):
+        if home:
+            ready, match, success, label, settle = self.appmain_ready(), has_home, HOME, "LG home screen", 0
+        else:
+            ready = self.taskbar and len(self.entries) == len(self.rom)
+            match, success, label, settle = has_logo, DESKTOP, "desktop", 1500
+        pixels = desktop_pixels(cpu) if ready else None
+        if pixels and self.started is None and match(pixels):
             self.started = self.ticks
         if self.started is not None and pixels:
             self.frame = pixels
@@ -283,12 +347,12 @@ class DesktopBoard(StartupBoard):
             # Time spent by the host reading media is not a guest stall.
             self.progress = None
             if not self.view(self.frame, self.buttons):
-                self.stop.append(DESKTOP if self.frame else "closed before desktop")
+                self.stop.append(success if self.frame else f"closed before {label}")
             self.progress = self.ticks
         if not self.stop and self.started is None and self.ticks >= STARTUP_TICKS:
-            self.stop.append("desktop startup limit")
-        elif not self.view and self.frame and self.ticks >= self.started + 1500:
-            self.stop.append(DESKTOP)
+            self.stop.append(f"{label} startup limit")
+        elif not self.view and self.frame and self.ticks >= self.started + settle:
+            self.stop.append(success)
         if self.stop:
             cpu.emu_stop()
 
@@ -301,6 +365,14 @@ class DesktopBoard(StartupBoard):
             info["storage"] = self.mmc.report()
         if self.files:
             info["file_opens"] = list(self.files.results.values())
+        if self.micom:
+            info["micom"] = {"synthetic": True, "mode": self.micom.mode,
+                             "polls": self.micom.polls, "replies": self.micom.replies,
+                             "checkpoints": self.checkpoints, "home_ticks": self.started}
+        if self.nor:
+            info["settings_nor"] = self.nor.report()
+        if self.com4:
+            info["com4"] = self.com4.report()
         if self.usb.stick:
             stick = self.usb.stick
             info["usb"] = {"configured": stick.configured, "sectors_read": stick.sectors_read,

@@ -47,7 +47,7 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Does the Dacia Media Nav Evolution Toolbox offer any system update for v1 ("9.4" forum mention)?
 - Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
 - MCU response when the CE updater requests another flash of the same firmware.hex.
-- Which services and MICOM messages are required for the LG UI?
+- Which MICOM messages follow the first boot status on real units?
 - What else does the navigation program require after it starts from Storage Card4?
 
 ## ISO conversion (2026-12-29)
@@ -61,13 +61,26 @@ Keep the existing filename and size checks when optimizing it.
 The [launcher test](lab.md#trace-the-lg-launcher) follows the normal 9.1.3
 startup path through ULC to the entry point of UpgradeManager. In separate
 Explorer runs, AppMain and nngnavi reached their entry points. Explorer
-responded to Back in both runs. The LG home screen and map are still missing.
+responded to Back in both runs. The navigation map remains unverified.
 
 The [services test](lab.md#trace-lg-services) now delivers UART1 transmit
 interrupts. UpgradeManager can finish writing to COM2 and start MicomManager.
 The manager creates its own configuration and backup on an empty Storage
 Card2. Both files reopen on a second boot in the same private session.
-COM2 receives no replies and the normal startup trace has not reached AppMain.
+By default COM2 receives no replies and AppMain is absent at the test deadline.
+
+The make targets accept an explicit MICOM profile and a window setting.
+Raw COM2 recording still requires the command-line option for each run.
+
+The [optional MICOM experiment](lab.md#optional-micom-experiment) reached
+the English six-tile LG home screen via ULC without launching AppMain from
+Explorer. Acknowledgements alone did not reach AppMain. The successful run
+used one synthetic acknowledgement and boot status, private volatile NOR,
+COM4 interrupts and an idle UART0. The boot-status handler, CreateProcessW
+return, AppMain entry and guest display have separate checks. Subsequent
+commands still time out. A simulated tap opened Audio Settings. The guest
+later displayed an Authentication key prompt. Its trigger and the physical
+MICOM response and timing are unknown. No credentials were supplied.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
 
@@ -76,7 +89,10 @@ startup log from a compatible unit, if available.
 The [interrupt tests](lab.md#interrupt-scheduling-and-mmc-status) reproduce
 RTC starvation under continuous COM2 and MMC load. Limit repeated peripheral
 interrupts and keep deferred USB requests eligible. Verify all nine-slot
-windows under contention for COM2. Recheck translations after DMA in memory
+windows under contention for COM2. COM4 participates in the same scheduler.
+The joint regression includes touch, both MMC sources and USB, with a
+separate sustained DMA run. USB in the LG profile still needs a guest test.
+Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.
 DMA completion now preserves command ready until acknowledged. The lost
