@@ -378,13 +378,14 @@ synthetic boot path, select it before startup, for example
 MEDIANAV_LAB_MICOM=boot MEDIANAV_LAB_WINDOW=1 MEDIANAV_LAB_USB="/path/to/music.iso" make -C lab services
 ```
 
+Both `services --micom boot` and `services --micom boot-poll` accept USB.
 With the same input and MMC, `--usb /path/to/music.img` also works headless.
 The [media and sound limits](#usb-media-and-sound) apply. The launcher,
 default services and ACK-only control still reject USB media. LG home
 recognition and guest USB reads are independent. Check `usb.configured`
 and `usb.sectors_read` for the latter.
 
-**Connection timing.** Explorer sees a stick at reset. In `services --micom boot`
+**Connection timing.** Explorer sees a stick at reset. In both LG boot profiles
 the guest sees an empty port until the verified MicomManager boot-status
 handler at 0x22eb8. The lab then connects the stick once and raises EHCI
 port change detect without clearing other pending events. This leaves both

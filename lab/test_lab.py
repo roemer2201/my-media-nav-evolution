@@ -95,6 +95,20 @@ class KernelTests(unittest.TestCase):
             self.assertFalse(report["os_booted"])
             self.assertNotIn("usb", report)  # No status handler before startup failure.
 
+    def test_usb_profile_uses_exact_boot_modes(self):
+        from types import SimpleNamespace
+        failure = "[LAUNCHER] Launching failed. [0x00000002]"
+        blob = printer((failure + "\r\n").encode())
+        options = dict(target="services", storage=object(), disk=SimpleNamespace(sectors=11))
+        with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()), patch("desktop.MMC"):
+            kernel = Kernel(blob)
+            with self.assertRaisesRegex(ValueError, "USB.*boot-poll"):
+                kernel.trace(5000, micom="boot-extra", **options)
+            report = kernel.trace(5000, micom="boot-poll", **options)
+            self.assertEqual(report["micom"]["mode"], "boot-poll")
+            self.assertEqual(report["stop"], failure)
+            self.assertNotIn("usb", report)
+
     def test_serial_limit_spares_open_window(self):
         code = struct.pack("<5I", 0x3c08b010, 0x35082000, 0xad0a0004, 0x1000fffe, 0)  # sw in a loop
         blob = image(code.ljust(64, b"\0"))
@@ -350,9 +364,20 @@ class CommandTests(unittest.TestCase):
             self.assertIs(boot.call_args.kwargs["view"], window.return_value)
             window.return_value.close.assert_called_once_with()
 
+    def test_usb_and_boot_poll_reach_the_same_guest(self):
+        import main
+        command = ["main.py", "services", "--input", __file__, "--storage", "internal.img",
+                   "--usb", "stick.img", "--micom", "boot-poll", "-s"]
+        with patch.object(sys, "argv", command), patch("main.open_disk") as media, \
+                patch("main.open_storage"), patch("main.boot", return_value={"stop": main.HOME}) as boot:
+            main.main()
+        media.assert_called_once_with(Path("stick.img"), progress=None)
+        self.assertIs(boot.call_args.kwargs["disk"], media.return_value.__enter__.return_value)
+        self.assertEqual(boot.call_args.kwargs["micom"], "boot-poll")
+
     def test_launcher_requires_storage_and_excludes_usb_and_display(self):
         cases = (([], "requires --storage"),
-                 (["--storage", "disk.img", "--usb", "stick.img"], "--usb is for desktop or services --micom boot only"),
+                 (["--storage", "disk.img", "--usb", "stick.img"], "--usb is for desktop or services --micom boot or boot-poll only"),
                  (["--output", "file.png"], "--output is for desktop"))
         for command in ("launcher", "services"):
             for options, message in cases:
