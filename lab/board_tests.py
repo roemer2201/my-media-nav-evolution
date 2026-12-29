@@ -150,6 +150,116 @@ class BoardTests(unittest.TestCase):
                 self.cpu.emu_start(KSEG0 + 0x1000, 0, count=600_000)
                 self.assertGreaterEqual(ticks(), 95)
 
+    def test_dma_in_a_hook_keeps_the_device_access(self):
+        # The interrupt controller hook performs DMA. Dropping code from page
+        # 0x100000 refills the TLB slot that the interrupted access is using.
+        from desktop import GPIC
+        from usb import dma_write
+        for page in (0x100000, 0x101000):
+            cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+            cpu.mem_map(0, 0x200000)
+            cpu.mem_map(GPIC, 4096)
+
+            def access(machine, access, addr, width, value, _, page=page):
+                dma_write(machine, page, bytes(512))
+                if access == uc.UC_MEM_READ:
+                    machine.mem_write(addr, words(90))
+
+            cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, access,
+                         begin=GPIC + 0x30, end=GPIC + 0x37)
+            code = words(0x3c08b020, 0x240a002a, 0x8d090030, 0xad0a0034)  # lw t1 / sw t2
+            cpu.mem_write(0x1000, code)
+            cpu.emu_start(KSEG0 + 0x1000, KSEG0 + 0x1000 + len(code), count=8)
+            with self.subTest(page=hex(page)):
+                self.assertEqual(cpu.reg_read(reg.UC_MIPS_REG_T1), 90)
+                self.assertEqual(cpu.mem_read(GPIC + 0x34, 4), words(42))
+
+    def test_dma_during_protection_and_mapping_faults(self):
+        from desktop import GPIC
+        from usb import dma_write
+        address = GPIC + 0x30
+        for write in (False, True):
+            for mapped in (False, True):
+                for recover in (False, True):
+                    with self.subTest(write=write, mapped=mapped, recover=recover):
+                        cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+                        cpu.mem_map(0, 0x200000)
+                        if mapped:
+                            cpu.mem_map(GPIC, 4096, uc.UC_PROT_READ if write else uc.UC_PROT_WRITE)
+                            cpu.mem_write(address, words(90))
+                        faults = []
+
+                        def fault(machine, access, addr, width, value, _):
+                            faults.append(access)
+                            if recover:
+                                if mapped:
+                                    machine.mem_protect(GPIC, 4096, uc.UC_PROT_ALL)
+                                else:
+                                    machine.mem_map(GPIC, 4096)
+                                machine.mem_write(address, words(90))
+                            dma_write(machine, 0x100000, bytes(512))
+                            return recover
+
+                        cpu.hook_add(uc.UC_HOOK_MEM_INVALID, fault, begin=address, end=address + 3)
+                        code = words(0x3c08b020, 0x240a002a, 0xad0a0030 if write else 0x8d090030)
+                        cpu.mem_write(0x1000, code)
+                        start = KSEG0 + 0x1000
+                        if recover:
+                            cpu.emu_start(start, start + len(code), count=8)
+                            self.assertEqual(cpu.mem_read(address, 4), words(42 if write else 90))
+                            if not write:
+                                self.assertEqual(cpu.reg_read(reg.UC_MIPS_REG_T1), 90)
+                        else:
+                            with self.assertRaises(uc.UcError) as error:
+                                cpu.emu_start(start, start + len(code), count=8)
+                            if mapped:
+                                expected = uc.UC_ERR_WRITE_PROT if write else uc.UC_ERR_READ_PROT
+                                self.assertEqual(cpu.mem_read(address, 4), words(90))
+                            else:
+                                expected = uc.UC_ERR_WRITE_UNMAPPED if write else uc.UC_ERR_READ_UNMAPPED
+                            self.assertEqual(error.exception.errno, expected)
+                        self.assertEqual(len(faults), 1)
+                        self.assertEqual(cpu.mem_read(0x100030, 4), words(0))
+
+    def test_com2_burst_shares_timer(self):
+        from desktop import DesktopBoard, GPIC
+        cpu = uc.Uc(uc.UC_ARCH_MIPS, uc.UC_MODE_MIPS32)
+        cpu.ctl_set_cpu_model(reg.UC_CPU_MIPS32_74KF)
+        cpu.mem_map(0, 0x100000)
+        cpu.mem_map(GPIC, 4096)
+        board = DesktopBoard(cpu, self.stop, None, None)
+        interrupts = []
+
+        def gpic(machine, access, addr, width, value, _):
+            board.interrupt(machine, access, addr, value)
+            if access == uc.UC_MEM_READ and addr == GPIC + 0x30:
+                interrupts.append(board.irq)
+                if len(interrupts) == 99:
+                    machine.emu_stop()
+
+        cpu.hook_add(uc.UC_HOOK_MEM_READ | uc.UC_HOOK_MEM_WRITE, gpic,
+                     begin=GPIC, end=GPIC + 0xff)
+        # t0 = GPIC, t1 = UART1, t2/t3 = UART/RTC masks, s0 = bytes left.
+        cpu.mem_write(0x1000, words(
+            0x3c08b020, 0x3c09b010, 0x35291000, 0x3c0a0002, 0x3c0b0010,
+            0x241002e2, 0x240c0002, 0xad2c0008, 0xad0a0040, 0xad0b0048,
+            0x1000ffff, 0))
+        cpu.mem_write(0x180, words(
+            0x8d1a0030, 0x241b0054, 0x135b000e, 0,  # RTC -> acknowledge
+            0x8d2c000c, 0x240d0010,                # clear IIR, burst of 16
+            0xad200004, 0x2610ffff, 0x12000005, 0x25adffff,
+            0x15a0fffb, 0, 0x10000002, 0,
+            0xad200008,                            # disable TX after last byte
+            0xad0a0020, 0x42000018,                # acknowledge UART1
+            0xad0b0028, 0x42000018))               # acknowledge RTC
+        cpu.reg_write(reg.UC_MIPS_REG_CP0_STATUS, 0x401)
+        cpu.emu_start(KSEG0 + 0x1000, 0, timeout=2_000_000, count=800_000)
+        self.assertEqual(len(interrupts), 99)
+        self.assertEqual(board.com2.sent, 738)
+        self.assertEqual(interrupts.count(17), 47)
+        self.assertGreaterEqual(interrupts[:49].count(84), 24)
+        self.assertGreaterEqual(interrupts[:49].count(17), 24)
+
     def test_com2_transmit_and_acknowledge(self):
         from uart import Transmitter, UART1
         self.cpu.mem_map(UART1, 4096)
