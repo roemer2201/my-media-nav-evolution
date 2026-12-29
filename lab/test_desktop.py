@@ -88,13 +88,22 @@ class MediaTests(unittest.TestCase):
         source.write(str(self.iso))
         source.close()
         original = self.iso.read_bytes()
-        with open_disk(self.iso) as disk:
-            self.assertFalse(disk.stream.writable())
-            self.assertEqual(disk.partition, 0)
-            image = Path(disk.stream.name)
-            with PyFatFS(str(image), read_only=True) as fat:
-                self.assertEqual(fat.readbytes("/Musik/Test 1.wav"), data)
-            self.assertRaises(ValueError, disk.read, disk.sectors, 1)
+        messages = []
+        with patch("media.time") as clock:
+            clock.monotonic.side_effect = (0, 1, 1)
+            with open_disk(self.iso, progress=messages.append) as disk:
+                self.assertFalse(disk.stream.writable())
+                self.assertEqual(disk.partition, 0)
+                image = Path(disk.stream.name)
+                with PyFatFS(str(image), read_only=True) as fat:
+                    self.assertEqual(fat.readbytes("/Musik/Test 1.wav"), data)
+                self.assertRaises(ValueError, disk.read, disk.sectors, 1)
+        self.assertEqual(messages, [
+            "Scanning ISO directory tree",
+            "Converting ISO to FAT32 (0/2 entries)",
+            "Converting ISO to FAT32 (1/2 entries)",
+            "Converted ISO to FAT32 (2/2 entries)",
+        ])
         self.assertFalse(image.exists())
         self.assertEqual(self.iso.read_bytes(), original)
 
@@ -115,8 +124,11 @@ class MediaTests(unittest.TestCase):
         source.add_fp(io.BytesIO(b"x"), 1, iso_path="/F.BIN;1", joliet_path="/track:1.mp3;1")
         source.write(str(self.iso))
         source.close()
-        with self.assertRaisesRegex(ValueError, "invalid or ambiguous FAT name"), open_disk(self.iso):
+        messages = []
+        with self.assertRaisesRegex(ValueError, "invalid or ambiguous FAT name"), \
+                open_disk(self.iso, progress=messages.append):
             pass
+        self.assertEqual(messages, ["Scanning ISO directory tree"])
 
     def test_mbr_and_truncated_partition(self):
         from pyfatfs.PyFat import PyFat

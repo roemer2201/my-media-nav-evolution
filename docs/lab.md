@@ -100,8 +100,12 @@ The host opens the source read-only and never mounts it.
   temporary disk space. The conversion allows up to 100,000 entries, files
   smaller than 4 GiB and a 30 GiB size estimate including directory overhead.
   Names invalid on FAT or ambiguous after version removal are rejected.
-  Audio CDs and UDF-only images are unsupported. The window opens after the
-  conversion, whose duration grows roughly with the square of the number of
+  Audio CDs and UDF-only images are unsupported. Before the window opens,
+  the terminal reports scanning, then the number of converted files and
+  directories out of the total. Progress goes to standard error at most
+  once per second between entries, plus start and completion. A single
+  large file can take longer. Use `--silent` to suppress progress. JSON
+  stays on standard output. Conversion time still grows roughly with the square of the number of
   files in a folder. On a test host, 400 small files took 4 seconds and 1,500
   took 49 seconds. Build an image as shown below for larger collections.
 - The player reads the same volume independently and decodes one MP3 of up to
@@ -178,6 +182,53 @@ data through the CE driver's descriptor buffers. See the Linux
 and [response layout](https://android.googlesource.com/kernel/common/+/f81cbfc4f82a75ca0a2dc181a9c93b88f0e6509d/drivers/mmc/host/au1xmmc.c).
 The implementation covers the command sequence observed with 9.1.3.
 It does not emulate flash wear, provisioning, boot partitions or timing.
+
+### Interrupt scheduling and MMC status
+
+The board delivers one interrupt per timer opportunity. With RTC enabled,
+a repeated UART1, SD0 or DMA source yields to IRQ 84. A mixed burst can
+occupy up to three consecutive slots to keep short command and DMA
+sequences together. If a scheduled USB slot is taken by the clock,
+the board rechecks the pending USB request on the next tick. A pending COM2
+interrupt gets priority over touch, storage and USB on its eighth
+consecutive pending slot. One mandatory RTC slot can delay it to the ninth.
+The contention test checks every nine-slot window, including the last one.
+This is a lab scheduling policy. Hardware priority and timing are unknown.
+
+The firmware-free MIPS driver in `make -C lab check-board` sends 738 bytes
+in bursts of up to 16. Of the first 49 interrupts, the old board delivered
+47 UART and two RTC interrupts. The new board delivered 25 UART and 24 RTC
+interrupts, completing all 47 bursts within 99 ticks. A continuously asserted
+SD0 or DMA source could likewise displace every RTC interrupt. USB alone
+allowed 36 of 48 ticks through even before this change.
+
+The Linux [status definitions](https://codebrowser.dev/linux/linux/arch/mips/include/asm/mach-au1x00/au1100_mmc.h.html#164)
+give command ready and data done distinct bits. The [interrupt handler](https://codebrowser.dev/linux/linux/drivers/mmc/host/au1xmmc.c.html#814)
+tests command ready and writes the observed status back. The model preserves
+an unacknowledged command bit when the last descriptor completes. A synthetic
+test covers both acknowledgement orders. In a separate 9.1.3 services trace
+on the original model, none of 286 completed transfers still had command
+ready set. There is no evidence this race caused a guest startup failure.
+
+An earlier strict alternation of the sources crashed the native emulator.
+Unicorn kept using a TLB entry looked up before a memory hook, although DMA
+in that hook can refill the same slot. The guest then read a wrong interrupt
+number, or the host access failed. One in 256 RAM pages shares the slot of the
+interrupt controller. The [board patch](../lab/unicorn-mips.patch) now looks
+the entry up again. A firmware-free MIPS test reproduced the read of zero
+instead of IRQ 90 with the original library. A second test also reproduced
+a wrong load and a misdirected store after a protection callback restored
+access and performed DMA. The patch checks the live translation on return
+from successful protection and unmapped handlers too. Unhandled faults
+still return the original read/write protection or unmapped errors.
+
+For a separate 9.1.3 control, the combined MMC/USB desktop test used a
+local scheduling variant forcing one RTC slot immediately after every
+device interrupt. Both the original and patched libraries passed, with
+and without USB deferral. The two historical failures were native crashes
+in emu_start. The transient implementation was not preserved. The TLB
+defect is demonstrated independently, but the cause of those crashes
+remains unconfirmed. The strict variant is not the shipped scheduler.
 
 ### Trace the LG launcher
 

@@ -50,6 +50,12 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Which MICOM messages follow the first boot status on real units?
 - What else does the navigation program require after it starts from Storage Card4?
 
+## ISO conversion (2026-12-29)
+
+The [USB window startup](lab.md#usb-media-and-sound) now reports progress
+while preparing an ISO. The FAT writer still slows down in large directories.
+Keep the existing filename and size checks when optimizing it.
+
 ## Lab update (2026-12-29)
 
 The [launcher test](lab.md#trace-the-lg-launcher) follows the normal 9.1.3
@@ -77,6 +83,18 @@ later displayed an Authentication key prompt. Its trigger and the physical
 MICOM response and timing are unknown. No credentials were supplied.
 The next step is to compare the observed service sequence with a passive
 startup log from a compatible unit, if available.
+
+### Timer and storage checks
+
+The [interrupt tests](lab.md#interrupt-scheduling-and-mmc-status) reproduce
+RTC starvation under continuous COM2 and MMC load. Limit repeated peripheral
+interrupts and keep deferred USB requests eligible. Verify all nine-slot
+windows under contention for COM2. Recheck translations after DMA in memory
+and fault callbacks. The strict clock alternation control passed on both
+library versions, leaving the historical native crash unexplained.
+DMA completion now preserves command ready until acknowledged. The lost
+status bit was reproduced in a synthetic transfer only. Compare the model
+with hardware timing if a passive trace becomes available.
 
 ## Lab update (2026-12-28)
 

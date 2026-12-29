@@ -63,6 +63,66 @@ class SerialTests(unittest.TestCase):
         self.assertEqual(self.interrupt(0x30), 75)
         self.assertTrue(self.board.com2.pending)
 
+    def test_sustained_device_interrupts_leave_room_for_rtc(self):
+        for source in (17, 75, 89, 90):
+            with self.subTest(source=source):
+                self.board = DesktopBoard(self.cpu, [], None, None, profile="services")
+                self.interrupt(0x48, (1 << 20) | (1 << 26) | (1 << 11) | (1 << 25))
+                self.interrupt(0x40, 1 << IRQ)
+                if source == 17:
+                    self.enable(7)
+                elif source == 90:
+                    self.board.usb = Mock(enabled=1, pending=1)
+                else:
+                    self.board.mmc = Mock()
+                    self.board.mmc.interrupt.return_value = source
+                delivered = []
+                for tick in range(1, 49):
+                    self.cpu.reg_read.return_value = tick
+                    irq = self.interrupt(0x30)
+                    delivered.append(irq)
+                    self.interrupt(0x20 + (irq // 32) * 4, 1 << (irq % 32))
+                self.assertGreaterEqual(delivered.count(84), 24)
+                self.assertEqual(delivered.count(source), 12 if source == 90 else 24)
+
+    def test_usb_deferred_by_rtc_is_delivered_on_the_next_free_tick(self):
+        self.interrupt(0x48, (1 << 20) | (1 << 26))
+        self.interrupt(0x40, 1 << IRQ)
+        self.enable(7)
+        self.board.usb = Mock(enabled=1, pending=1)
+        for tick, expected in enumerate((17, 84, 17, 84, 90, 84, 17, 84, 90), 1):
+            self.cpu.reg_read.return_value = tick
+            self.assertEqual(self.interrupt(0x30), expected)
+            self.interrupt(0x20 + (expected // 32) * 4, 1 << (expected % 32))
+
+    def test_alternating_dma_and_command_ready_cannot_starve_clock(self):
+        self.interrupt(0x48, (1 << 20) | (1 << 11) | (1 << 25))
+        self.board.mmc = Mock()
+        self.board.mmc.interrupt.side_effect = [75, 89] * 4
+        for tick, expected in enumerate((75, 89, 75, 84, 89, 75, 89, 84), 1):
+            self.cpu.reg_read.return_value = tick
+            self.assertEqual(self.interrupt(0x30), expected)
+            self.interrupt(0x28, 1 << (expected - 64))
+
+    def test_busy_storage_and_usb_cannot_hold_back_com2(self):
+        self.interrupt(0x48, (1 << 20) | (1 << 26) | (1 << 11) | (1 << 25))
+        self.interrupt(0x40, 1 << IRQ)
+        self.enable(7)
+        self.board.usb = Mock(enabled=1, pending=1)
+        self.board.mmc = Mock()
+        self.board.mmc.interrupt.side_effect = [75, 89] * 200
+        self.board.buttons.extend([(7, 1, 1)] * 8)
+        delivered = []
+        for tick in range(1, 401):
+            self.cpu.reg_read.return_value = tick
+            delivered.append(self.interrupt(0x30))
+            self.board.sample = None
+            self.interrupt(0x20 + (delivered[-1] // 32) * 4, 1 << (delivered[-1] % 32))
+        for source, slots in ((84, 4), (90, 8), (17, 9)):
+            for start in range(0, len(delivered) - slots + 1):
+                self.assertIn(source, delivered[start:start + slots], (source, start))
+        self.assertGreater(delivered.count(75) + delivered.count(89), 100)
+
     def test_service_entry_alone_is_insufficient(self):
         self.board.applications = {"UpgradeManager.exe": {"rtc_ticks": 1},
                                    "MicomManager.exe": {"rtc_ticks": 2}}
