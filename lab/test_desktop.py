@@ -1,5 +1,6 @@
 """Offline desktop and USB tests. No proprietary files, external audio or display."""
 
+import hashlib
 import io
 import os
 import struct
@@ -8,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pycdlib
 import unicorn as uc
@@ -16,10 +17,56 @@ import unicorn as uc
 os.environ["SDL_VIDEODRIVER"] = os.environ["SDL_AUDIODRIVER"] = "dummy"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from desktop import LCD, VIDEO, desktop_pixels, has_logo
+from desktop import APPLICATIONS, LAUNCHER, LCD, VIDEO, DesktopBoard, desktop_pixels, has_logo
 from media import open_disk
 from usb import EHCI, Host, Stick, pages, read32, write32
 from window import Window, pg, surface
+
+
+class LauncherTests(unittest.TestCase):
+    def test_shared_virtual_addresses_are_not_proof_of_startup(self):
+        cpu = Mock()
+        board = DesktopBoard(cpu, [], None, None, launcher=True)
+        cpu.mem_write.assert_any_call(0xffc94, bytes(2))
+        # udevice.exe also executes this PC during the same boot.
+        cpu.reg_read.return_value = 0x405d84
+        board.entry(cpu, 0x12d84, 4, None)
+        self.assertFalse(board.entries)
+        for pc, (address, _) in board.rom.items():
+            cpu.reg_read.return_value = address
+            board.entry(cpu, pc, 4, None)
+        self.assertTrue(board.report()["os_booted"])
+        self.assertFalse(board.stop)
+
+        for invalid in (0xffffffff, 0x20000ff0, 0x1ff0):
+            cpu.reg_read.return_value = invalid
+            board.application(cpu, 0x2be20, 4, None)
+        cpu.mem_read.assert_not_called()
+        cpu.reg_read.return_value = 0x1234e20
+        cpu.mem_read.return_value = bytes(128)
+        board.application(cpu, 0x2be20, 4, None)
+        self.assertFalse(board.applications)
+        cpu.emu_stop.assert_not_called()
+        fixture = ("UpgradeManager.exe", hashlib.sha256(bytes(128)).hexdigest())
+        with patch.dict(APPLICATIONS, {0x2be20: fixture}):
+            board.application(cpu, 0x2be20, 4, None)
+        self.assertEqual(board.stop, [LAUNCHER])
+        cpu.emu_stop.assert_called_once()
+
+    def test_explorer_records_first_matching_entry_and_keeps_running(self):
+        cpu = Mock()
+        board = DesktopBoard(cpu, [], None, None)
+        cpu.mem_write.assert_any_call(0xffc94, b"\x01\x00")
+        cpu.reg_read.return_value = 0x1234dc0
+        cpu.mem_read.return_value = bytes(128)
+        fixture = ("MgrUSB.exe", hashlib.sha256(bytes(128)).hexdigest())
+        with patch.dict(APPLICATIONS, {0x25dc0: fixture}):
+            for ticks in (11, 12):
+                board.ticks = ticks
+                board.application(cpu, 0x25dc0, 4, None)
+        self.assertEqual(board.report()["applications"]["MgrUSB.exe"], {"entry": "0x25dc0", "rtc_ticks": 11})
+        self.assertFalse(board.report()["os_booted"])
+        cpu.emu_stop.assert_not_called()
 
 
 class MediaTests(unittest.TestCase):

@@ -126,6 +126,47 @@ class BoardTests(unittest.TestCase):
         self.assertTrue(self.cpu.reg_read(reg.UC_MIPS_REG_S0) & 0x400)
         self.assertGreater(self.cpu.reg_read(TICKS), 0)
 
+    def timer(self, period, *code):
+        """Prepare a fresh machine whose handler only acknowledges the timer."""
+        from desktop import TICKS
+        self.setUp()
+        self.cpu.mem_map(0x10200000, 4096)
+        self.cpu.hook_add(uc.UC_HOOK_MEM_READ, lambda cpu, *_: cpu.reg_write(TICKS, period),
+                          begin=0x10200030, end=0x10200033)
+        self.cpu.mem_write(0x180, words(0x3c1ab020, 0x8f5b0030, 0x42000018))  # lui k0 / lw k1 / eret
+        self.cpu.mem_write(0x1000, words(*code))
+        self.cpu.reg_write(reg.UC_MIPS_REG_CP0_STATUS, 0x401)
+        self.cpu.reg_write(TICKS, period)
+        return lambda: self.cpu.reg_read(TICKS)
+
+    def test_timer_interrupts_chained_loops(self):
+        # Guest code can loop in translated blocks without a memory hook,
+        # system call or exception. The timer must still get through.
+        for name, code in {"spin": (0x1000ffff, 0),
+                           "wait for flag": (0x3c088000, 0x8d093000, 0x1120fffe, 0),
+                           "calls": (0x0c000404, 0, 0x1000fffd, 0, 0x03e00008, 0x24420001)}.items():
+            with self.subTest(loop=name):
+                ticks = self.timer(6000, *code)
+                self.cpu.emu_start(KSEG0 + 0x1000, 0, count=600_000)
+                self.assertGreaterEqual(ticks(), 95)
+
+    def test_timer_preserves_interrupted_code(self):
+        # Mix t0, t1 and t3, count with ll/sc and use both branch delay slots.
+        code = (0x01285821, 0x01695826, 0x01680019, 0x00004012, 0x00294a02, 0x25080003,
+                0xc20c0000, 0x258c0001, 0xe20c0000, 0x1180fffc, 0xae080004,
+                0x2631ffff, 0x1620fff3, 0x25290007, 0)
+        results = []
+        for period in (0, 17, 64, 97):
+            ticks = self.timer(period, *code)
+            for name, value in (("T0", 0x1234567), ("T1", 0x89abcdef), ("S0", KSEG0 + 0x3000), ("S1", 5000)):
+                self.cpu.reg_write(getattr(reg, "UC_MIPS_REG_" + name), value)
+            self.cpu.emu_start(KSEG0 + 0x1000, KSEG0 + 0x1000 + 4 * len(code), count=1_000_000)
+            self.assertEqual(ticks() > 500, period > 0)
+            results.append([bytes(self.cpu.mem_read(0x3000, 8))] + [
+                self.cpu.reg_read(getattr(reg, "UC_MIPS_REG_" + name)) for name in ("T0", "T1", "T3", "S1")])
+        self.assertEqual(results[0][0][:4], words(5000))
+        self.assertEqual(results[1:], results[:1] * 3)
+
     def test_nested_exception_stops(self):
         self.cpu.mem_write(0, words(0x8d090000))  # another unmapped lw in the vector
         with self.assertRaises(uc.UcError) as raised:
@@ -214,6 +255,45 @@ class BootTests(unittest.TestCase):
         self.assertTrue(has_logo(frames[0]))
         self.assertNotIn("bus_fault", report)
 
+    def test_ulc_launcher(self):
+        from desktop import LAUNCHER
+        from storage import build_storage, open_storage
+        source = Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"])
+        if source.is_dir() and not (source / "System" / "UpgradeManager.exe").is_file():
+            self.skipTest("optional local UpgradeManager.exe")
+        nk, manager = firmware_files(source, ("NK.bin", "System/UpgradeManager.exe"))
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            system = root / "Storage Card" / "System"
+            system.mkdir(parents=True)
+            (system / "UpgradeManager.exe").write_bytes(manager)
+            internal = root / "internal.img"
+            build_storage(root, internal)
+            with open_storage(internal) as storage:
+                report = boot(nk, "launcher", False, storage=storage)
+        self.assertEqual(report["stop"], LAUNCHER)
+        self.assertTrue(report["os_booted"])
+        self.assertFalse(report["explorer_taskbar"])
+        self.assertIn("ulc_launcher.exe", report["entered"])
+        self.assertNotIn("explorer.exe", report["entered"])
+        self.assertIn("bRunExplorer 0", report["uart"])
+        self.assertEqual(report["applications"]["UpgradeManager.exe"]["entry"], "0x2be20")
+        self.assertNotIn("bus_fault", report)
+
+    def test_ulc_missing_manager(self):
+        from storage import build_storage, open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "Storage Card").mkdir()
+            internal = root / "internal.img"
+            build_storage(root, internal)
+            with open_storage(internal) as storage:
+                report = boot(nk, "launcher", False, storage=storage)
+        self.assertIn("ulc_launcher.exe", report["entered"])
+        self.assertEqual(report["stop"], "[LAUNCHER] Launching failed. [0x00000002]")
+        self.assertEqual(report["applications"], {})
+
     def test_internal_storage_and_usb(self):
         from desktop import DESKTOP
         from media import open_disk
@@ -277,3 +357,44 @@ class BootTests(unittest.TestCase):
         self.assertIn("FM demo started", report["uart"])
         # 98.4 preset selected, unselected after +, Explorer after Exit.
         self.assertEqual(colors, [0x6718, 0x1987, 0xffff])
+
+    def check_application(self, name, drive_x):
+        """Use the unmodified 9.1.3 icon layout, with no USB stick attached."""
+        from desktop import DESKTOP
+        from kernel import Kernel
+        from storage import open_storage
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        frames = 0
+        paths = []
+        # My Device, drive, first folder, application, then the Back arrow.
+        taps = {90: (35, 22, 2), 530: (drive_x, 68, 2), 1500: (35, 68, 2),
+                2850: (337, 68, 2), 5300: (251, 12, 1)}
+
+        def tap(pixels, buttons):
+            nonlocal frames
+            if not pixels:
+                return True
+            frames += 1
+            if frames in (1450, 5100, 6200):
+                # Only compare the path text in the Explorer address bar.
+                paths.append(b"".join(pixels[y * 1600 + 124:y * 1600 + 600] for y in range(30, 47)))
+            if frames in taps:
+                x, y, clicks = taps[frames]
+                buttons.extend((flag, x, y) for flag in (7, 13) * clicks)
+            return frames < 6200
+
+        with open_storage(Path(os.environ["MEDIANAV_LAB_TEST_STORAGE"])) as storage:
+            report = Kernel(nk).trace(4_000_000_000, target="desktop", view=tap, storage=storage)
+        self.assertEqual(report["stop"], DESKTOP)
+        self.assertIn(name, report["applications"])
+        self.assertEqual(report["touch_samples"], 18)
+        self.assertNotEqual(paths[0], paths[1])
+        self.assertEqual(paths[0], paths[2], "Back did not return to the parent folder")
+
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
+    def test_appmain_and_back(self):
+        self.check_application("AppMain.exe", 412)
+
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_STORAGE"), "optional full 9.1.3 storage")
+    def test_navigation_and_back(self):
+        self.check_application("nngnavi.exe", 637)

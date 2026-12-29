@@ -178,6 +178,44 @@ and [response layout](https://android.googlesource.com/kernel/common/+/f81cbfc4f
 The implementation covers the command sequence observed with 9.1.3.
 It does not emulate flash wear, provisioning, boot partitions or timing.
 
+### Trace the LG launcher
+
+Use the [internal storage image](#internal-storage) built from a trusted,
+unmodified 9.1.3 update. From the repository root, run
+
+```sh
+MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="${MMC}" make -C lab launcher
+```
+
+This headless test leaves the boot argument `bRunExplorer` at zero in guest
+RAM. Windows CE starts the original `ulc_launcher.exe`. The test checks the
+physical and virtual entry addresses of GWES, the LCD driver and the launcher.
+It stops at the entry of `UpgradeManager.exe` on the virtual card. It opens
+no window and accepts neither USB media nor a screenshot output path.
+Use `make -C lab desktop` for interactive Explorer sessions.
+
+On the full test image, all four partitions were read and no sectors were
+written before the stop. The kernel reported `os_booted: true` and
+`explorer_taskbar: false`. Exit status zero requires the verified program
+entry at `0x2be20`. A card missing the program produced
+`[LAUNCHER] Launching failed. [0x00000002]` and a nonzero exit status.
+This test does not establish that the LG home screen works or that an update
+would succeed on hardware.
+
+The `kernel.applications` object records the first observed entry PC and
+guest clock tick for selected 9.1.3 programs. Both profiles check 128 bytes
+of code in the active physical page against the expected SHA-256 digest.
+Different CE processes can execute at the same virtual address. The digest
+identifies that code fragment only. It cannot verify a whole executable or
+tell whether the process stayed alive.
+
+In Explorer, opening `\Storage Card\System\AppMain.exe` reached `0x1356d4`.
+A separate trace saw file requests for `AppBt_setting.cfg` and `EcoDrive.cfg`
+on the initially empty Storage Card2. The serial log included
+`file open error 0x00000002` without identifying the file. The cause of the
+missing LG interface is still unknown. Explorer remained visible and its Back
+button returned to `\Storage Card`. This launch was separate from the ULC test.
+
 ### Headless boot and tests
 
 ```sh
@@ -192,8 +230,19 @@ headless run saves the guest LCD alone and exits. Check the JSON fields
 `usb.configured` and `usb.sectors_read`.
 The last test command enables local firmware checks with both `NK.bin` and
 `System/Blue.exe`. It includes a combined MMC/USB boot and an Explorer test of
-the compiled C app. Allow a few minutes. The full LGU works here too with the
-reader set up.
+the compiled C app. The ULC tests cover an empty card and, if available,
+`System/UpgradeManager.exe`. Allow a few minutes. The full LGU works here
+too with the reader set up.
+
+To reproduce the AppMain and navigation tests, supply the original four-volume
+image without additional files. These optional tests double-click fixed
+positions in the known Explorer layout, verify the program entry, then press
+Back and compare the address bar with the original parent directory.
+Use only a trusted image built from the unmodified update.
+
+```sh
+MEDIANAV_LAB_TEST_IMAGE="${ROOT}/Storage Card" MEDIANAV_LAB_TEST_STORAGE="${MMC}" make -C lab check-board
+```
 
 ## Open the firmware bench
 
@@ -355,17 +404,19 @@ These are test inputs. Neither the CPU ID nor clock readings represent the
 hardware. The short `boot` and `bench` traces still stop at OEMInit with
 `os_booted` false and a five-million instruction budget.
 
-### Desktop boot evidence and limits (2026-12-28)
+### Desktop boot evidence and limits (2026-12-29)
 
 - Tested the documented third-party 9.1.3 package and its extracted kernel.
   NK.bin SHA-256 `f313bd6763f63a59ed7e7ba536e6bd940b220b94018833c76fe616121ebf1f5f`.
   106 records, entry 0x80100004, 1,934 named user COREDLL exports.
 - The guest handles the write to 0xd001fef8 through its TLB refill vector.
   The board build uses a 32-entry TLB, exception delivery, branch delay
-  handling, synthetic CP0 Count and interrupts. With an extracted kernel,
-  `MEDIANAV_LAB_INPUT="${NK}" make -C lab boot-psc` tests startup through the
-  PSC1 SPI initialization message. The diagnostic `explore` profile only
-  implements the early board and exits nonzero at an unsupported operation.
+  handling, synthetic CP0 Count and interrupts. The timer is due after 6,000
+  guest instructions and also interrupts loops that only compute or wait.
+  With an extracted kernel, `MEDIANAV_LAB_INPUT="${NK}" make -C lab boot-psc`
+  tests startup through the PSC1 SPI initialization message. The diagnostic
+  `explore` profile only implements the early board and exits nonzero at an
+  unsupported operation.
 - The desktop profile sets the boot argument `bRunExplorer=1` in RAM. It
   checks entry into GWES, the LCD driver and Explorer using both virtual and
   physical addresses, the serial taskbar message and a known banner hash in
@@ -391,11 +442,15 @@ partitions matched the extracted input byte for byte. CE displayed the four
 drives alongside the USB device. Creating a folder on Storage Card2 changed
 four sectors in a test session. Reopening the image confirmed the folder was gone.
 Launching `\Storage Card4\NNG\nngnavi.exe` reached the same entry point
-and was followed by writes to Storage Card2 and Storage Card4. The test
-stalled with Explorer still visible. The serial log reported that
+and was followed by writes to Storage Card2 and Storage Card4. The initial
+test stalled with Explorer still visible. The serial log reported that
 `SPI_GETBOOTMENAME` was unsupported during a device information request.
-The cause of the stall is unknown. The tested update has no `NNG/content/map`
-files. Neither map display nor routing has been confirmed.
+After enabling timer interrupts in chained translation blocks, the repeated
+test reached the same entry point, recorded 555 sector writes in private
+memory and kept Explorer responsive. Pressing Back returned to
+`\Storage Card4`. The device information warning persisted. The tested
+update has no `NNG/content/map` files. Neither map display nor routing has
+been confirmed.
 
 ### What the Bluetooth test proves
 

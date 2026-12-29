@@ -33,6 +33,8 @@ Use [internal storage](docs/lab.md#internal-storage) to populate four FAT32
 partitions from the extracted update or from your own test files. Guest writes
 are private to each session. The [C example inside Windows CE](docs/lab.md#run-the-compiled-app-inside-windows-ce)
 shows how to build a MIPS program and open it directly in Explorer.
+The [launcher test](docs/lab.md#trace-the-lg-launcher) boots the original
+ULC launcher and stops at the entry point of `UpgradeManager.exe`.
 The separate firmware bench traces early startup and compares WinPlay routines
 in Blue.exe with simulated audio. The LG home screen, MICOM, radio receiver
 and on-device audio path remain unverified.

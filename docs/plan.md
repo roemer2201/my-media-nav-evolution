@@ -50,6 +50,15 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Which services and MICOM messages are required for the LG UI?
 - What else does the navigation program require after it starts from Storage Card4?
 
+## Lab update (2026-12-29)
+
+The [launcher test](lab.md#trace-the-lg-launcher) follows the normal 9.1.3
+startup path through ULC to the entry point of UpgradeManager. In separate
+Explorer runs, AppMain and nngnavi reached their entry points. Explorer
+responded to Back in both runs. The LG home screen and map are still missing.
+The next step is to identify which services and configuration files the
+applications expect on an installed unit.
+
 ## Lab update (2026-12-28)
 
 The guest TLB refill handler now services the mapped store after OEMInit.
