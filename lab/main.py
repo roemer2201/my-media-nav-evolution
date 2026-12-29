@@ -90,7 +90,8 @@ def run(parser, args):
         parser.error("--window requires services --micom boot without --output")
     if args.output is not None and not home and cmd not in ("desktop", "build", "storage"):
         parser.error("--output is for desktop, storage, build or services --micom boot")
-    if args.usb is not None and cmd != "desktop" and not (cmd == "services" and args.micom == "boot"):
+    boots = cmd == "services" and (args.micom or "").startswith("boot")
+    if args.usb is not None and cmd != "desktop" and not boots:
         parser.error("--usb is for desktop or services --micom boot only")
     if args.storage is not None and cmd not in ("desktop", "launcher", "services"):
         parser.error("--storage is for desktop, launcher and services only")

@@ -138,16 +138,19 @@ def dma_write(cpu, addr, data):
 
 def pages(td, length):
     """Split an EHCI qTD into up to five non-contiguous RAM spans."""
-    for pointer in td[3:]:
-        if not length:
-            return
-        size = min(length, 4096 - (pointer & 4095))
+    # C_Page selects the first pointer. Only pointer 0 carries an offset.
+    # The low bits of the others are reserved and may hold anything.
+    page, offset = td[2] >> 12 & 7, td[3] & 4095
+    while length:
+        if page >= len(td) - 3:
+            raise ValueError("incomplete USB DMA page list")
+        pointer = (td[3 + page] & ~4095) + offset
+        size = min(length, 4096 - offset)
         if not 0 < pointer <= 0x10000000 - size:
             raise ValueError("invalid USB DMA address")
         yield pointer, size
         length -= size
-    if length:
-        raise ValueError("incomplete USB DMA page list")
+        page, offset = page + 1, 0
 
 
 class Host:

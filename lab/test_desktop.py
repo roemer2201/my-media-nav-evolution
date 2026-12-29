@@ -241,6 +241,19 @@ class UsbTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(pages([0, 0, 0, EHCI], 8))
 
+    def test_dma_page_list(self):
+        pointers = [0x20234, 0x41234, 0x32fff, 0x50001, 0x60abc]
+        spans = [(0x20234, 0xdcc), (0x41000, 4096), (0x32000, 4096), (0x50000, 4096), (0x60000, 4096)]
+        # Reserved bits in the later pointers are no offset.
+        self.assertEqual(list(pages([0, 0, 0, *pointers], 0xdcc + 4 * 4096)), spans)
+        self.assertEqual(list(pages([0, 0, 0, *pointers], 0xdcc + 5)), [spans[0], (0x41000, 5)])
+        self.assertEqual(list(pages([0, 0, 0, *pointers], 0)), [])
+        # C_Page 2 starts at the third pointer with the offset of the first.
+        self.assertEqual(list(pages([0, 0, 2 << 12, *pointers], 4096)), [(0x32234, 0xdcc), (0x50000, 0x234)])
+        for token, length in ((0, 0xdcd + 4 * 4096), (4 << 12, 4096), (5 << 12, 1)):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, "incomplete"):
+                list(pages([0, 0, token, *pointers], length))
+
 
 class WindowTests(unittest.TestCase):
     @patch.object(pg, "mixer")

@@ -369,6 +369,11 @@ The underlying cause is unknown. Deferring connection until the status
 handler let the same ISO reach the reference menu both headlessly and
 in an SDL dummy window at tick 147008. Both runs read 1210 sectors,
 acknowledged eight COM4 interrupts and logged no alignment exceptions.
+The lab used reserved low bits of the later EHCI page pointers as an
+offset when these runs were made. A driver that leaves such bits set got
+misplaced data in transfers across pages. The model now masks them and
+honors C_Page. Whether USBware.dll sets these bits, and whether this
+explains the alignment or touch results, needs a repeated firmware run.
 A separate FAT32 boot is covered by the optional board tests. The results
 do not establish LG media indexing, guest playback or arbitrary hotplug.
 
