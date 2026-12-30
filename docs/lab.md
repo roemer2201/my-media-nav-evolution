@@ -127,7 +127,7 @@ work="$(mktemp -d "${PWD}/media.XXXXXXXX")" &&
 On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 `Test 1.mp3` from a Joliet ISO. The player loaded a silent test MP3 and
 passed playback, volume, mute, standby, previous and stop checks with dummy
-SDL video and audio. For guest results, see [LG media indexing](#lg-media-indexing).
+SDL video and audio. Audible speaker output and the LG player remain untested.
 
 ### USB hub probe
 

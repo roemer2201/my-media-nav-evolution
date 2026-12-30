@@ -57,17 +57,17 @@ request in the 9.1.3 USB stack. The builder is in USBware.dll. The test
 stops there. Model hub and port state, periodic EHCI transfers and device
 address routing before attempting multiple devices.
 
-## LG media (2026-12-30)
-
-The [MgrUSB experiment](lab.md#lg-media-indexing) confirmed discovery,
-two opens of a generated MP3, a successful read and the indexing-complete
-path in 9.1.3. Check decoding separately before claiming guest audio output.
-
 ## ISO conversion (2026-12-29)
 
 The [USB window startup](lab.md#usb-media-and-sound) now reports progress
 while preparing an ISO. The FAT writer still slows down in large directories.
 Keep the existing filename and size checks when optimizing it.
+
+## LG media (2026-12-30)
+
+The [MgrUSB experiment](lab.md#lg-media-indexing) confirmed discovery,
+two opens of a generated MP3, a successful read and the indexing-complete
+path in 9.1.3. Check decoding separately before claiming guest audio output.
 
 ## Lab update (2026-12-29)
 
@@ -121,7 +121,8 @@ Investigate the exfat.dll alignment error seen with a large ISO present
 at reset. Identical runs before and after the EHCI page fix ruled out
 reserved pointer bits and C_Page in this sample. With a stick attached, two Settings touch samples reached the
 driver but the expected Audio Settings screen was absent at the comparison
-point. Investigate guest input readiness. Guest audio remains unverified.
+point. Investigate guest input readiness. Separate sections cover media
+indexing and guest audio.
 Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.
