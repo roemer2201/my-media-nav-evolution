@@ -56,6 +56,18 @@ class ModelTests(unittest.TestCase):
         p.advance(p.now + 3 * FRAMES)
         self.assertFalse(p.player.playing)
 
+    def test_last_whole_millisecond_before_underrun(self):
+        for rate, edge in ((48000, 213), (44100, 232)):
+            with self.subTest(rate=rate):
+                steady = trial(Stub(), 3, rate, 0, edge)
+                stalled = trial(Stub(), 3, rate, 0, edge + 1)
+                self.assertEqual(steady["model_underruns_ms"], [])
+                self.assertEqual(len(stalled["model_underruns_ms"]), 1)
+                # A non-starving gap consumes headroom. Starvation refills it.
+                delay = 3 * 5121 * 1000 / rate
+                self.assertAlmostEqual(steady["model_pause_to_empty_ms"], delay - edge, places=1)
+                self.assertAlmostEqual(stalled["model_pause_to_empty_ms"], delay, places=1)
+
     def test_regular_track_queue_pause_and_restart(self):
         r = trial(Stub(), 3, 48000, 100, 0)
         self.assertAlmostEqual(r["model_start_ms"], 420.0625, places=2)

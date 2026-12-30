@@ -973,6 +973,25 @@ selected response delay. Instruction counts are a separate measurement.
 | BT5 | 533.44 ms | continuous | underrun |
 | BT3 | 320.06 ms | underrun | underrun |
 
+In the same synthetic stream, only the queued blocks left after one
+normal inter-arrival interval can cover an extra gap. For N blocks this
+gives (N - 1) x 5121 frames of margin. Paired 9.1.3 trials at each of
+the following adjacent whole-millisecond inputs confirmed where the
+first underrun occurs. The model accepts input first at an exact tie.
+
+| Rate | Original, last continuous / first underrun | BT5 | BT3 |
+|---|---:|---:|---:|
+| 48000 Hz | 1066 / 1067 ms | 426 / 427 ms | 213 / 214 ms |
+| 44100 Hz | 1161 / 1162 ms | 464 / 465 ms | 232 / 233 ms |
+
+At 48 kHz with zero peer delay and regular input, the simulated pause
+tail equalled the startup time in the first table. A 426 ms stall on
+BT5 reduced that tail to 107.44 ms because the source did not catch up.
+With a 427 ms stall WinPlay ran dry, refilled and the tail returned to
+533.44 ms. The queue fill when pause arrives matters even at a fixed
+threshold. These are isolated playback scenarios, not measured network
+tolerances.
+
 #### Incoming stream suspension
 
 A separate experiment (`remote_suspend` in the JSON) injects one
