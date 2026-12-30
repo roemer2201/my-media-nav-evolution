@@ -1483,3 +1483,42 @@ timers or threads changing playback.
 decoding, message delivery time and physical speaker timing.
 The lower threshold shortened the simulated start. A faster command or a
 shorter audible pause on the car is unproven.
+
+#### Which messages stop WinPlay?
+
+**9.1.3 observations.** The `stop_trials` section of `blue-timing`
+uses a connected synthetic session with one active filter. The original
+dispatcher at 0x2f2b0 took two distinct routes to filter operation 5.
+
+| Internal message | Executed calls up to the filter dispatcher |
+|---|---|
+| 0x1070503 stop | 0x2f378 -> 0x1f174, 0x1f1a0 -> 0x1ee64, 0x1eef4 -> 0x25d28 |
+| 0x1070505 navigation stop | 0x2f3d8 -> 0x1cd04, 0x1cdcc -> 0x25d28 |
+
+With filter state 3, slot +0x20 of the table at 0x10f328 points to
+0x27028. The indirect call at 0x26100 reached that routine. It requested
+waveOutReset at 0x2705c and waveOutPause at 0x270ac. The controls end on
+return from dispatch at 0x1eefc or 0x1cdd4, before teardown. Static
+inspection also finds operation 5 at 0x1adc0 (AV start indication) and
+0x2b590 (SPP stop). These two alternatives were not replayed.
+
+**Comparison.** Pause after Play, including the accepted simulated Suspend,
+and the Next and Previous requests did not enter 0x27028. The queued
+headers and playing flag survived. No phone or subsequent unsolicited
+track notification was involved. This does not exclude other asynchronous
+routes to Stop.
+
+**Lab-only proposal.** Discard queued output on confirmed suspension.
+For a track change first establish a reliable boundary between old and new
+PCM. A key press alone is insufficient. The experiment assumes that
+boundary for Next and Previous. It directly invokes the existing WinPlay
+stop routine and returns pending headers via simulated WOM_DONE. It does
+not issue a full session stop. A single stereo frame still remained in
+the partial buffer (byte count at state +0x334, read at 0x271a8 and
+updated at 0x27250). Reset alone therefore leaves stale input. The model
+clears that count in private memory after completion. The next 20480 bytes
+no longer submit a header until four more arrive. Playback restarted
+after 11, 5 and 3 fresh headers respectively. Discarding avoids the
+modeled tail but does not reduce refill time. Concurrent callbacks,
+locking and a real peer boundary remain open. No installable change
+or update package was made.

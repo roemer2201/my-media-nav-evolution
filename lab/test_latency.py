@@ -258,9 +258,17 @@ class ModelTests(unittest.TestCase):
         from main import firmware_files
         data, app = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]),
                                    ("System/Blue.exe", "System/AppMain.exe"))
-        results = measure(data, appmain=app)["variants"]
+        report = measure(data, appmain=app)
+        results = report["variants"]
         for n in (11, 5, 3):
             r = results[f"BT{n}"]
+            stops = report["stop_trials"][f"BT{n}"]
+            for command in ("stop", "navigation_stop"):
+                self.assertIn("0x27028", stops[command])
+            for command in ("pause", "next", "previous"):
+                self.assertEqual(stops[command]["headers_discarded"], n)
+                self.assertEqual(stops[command]["partial_bytes_after_stop"], 4)
+                self.assertEqual(stops[command]["restart_headers"], n)
             indication = r["remote_suspend"]
             self.assertTrue(indication["appmain"]["non_stack_data_unchanged"])
             self.assertEqual(indication["pending_after_indication"], n)
