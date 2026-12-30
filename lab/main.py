@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.6.1 (2026-12-30)
+Version: 1.7.0 (2026-12-30)
+1.7.0: Add optional USB hub, CE audio and Bluetooth timing experiments.
 1.6.1: Validate USB against the same boot modes as the LG display.
 1.6.0: Extend optional LG home experiments in the services profile.
 1.5.1: Validate synthetic profile defaults before opening any output files.
@@ -94,6 +95,9 @@ def run(parser, args):
         parser.error("--output is for desktop, storage, build or services --micom boot or boot-poll")
     if args.usb is not None and cmd != "desktop" and not home:
         parser.error("--usb is for desktop or services --micom boot or boot-poll only")
+    hub = args.usb_hub or args.usb_second is not None
+    if hub and (cmd != "desktop" or args.usb is None):
+        parser.error("--usb-hub and --usb-second require desktop with --usb")
     if args.storage is not None and cmd not in ("desktop", "launcher", "services"):
         parser.error("--storage is for desktop, launcher and services only")
     if cmd in ("launcher", "services") and args.storage is None:
@@ -119,8 +123,11 @@ def run(parser, args):
             else:
                 interactive = not args.output
                 capture = nullcontext()
-            with capture as stream:
+            second = open_disk(args.usb_second, progress=progress) if args.usb_second else nullcontext()
+            with capture as stream, second as extra:
                 view = Window(disk) if interactive else None
+                if hub:
+                    disk = (disk,) if extra is None else (disk, extra)
                 try:
                     result = boot(nk, cmd, args.verbose, disk=disk, storage=storage,
                                   view=view, capture=frames.append if args.output else None,
@@ -193,6 +200,10 @@ def main():
                         help="MEDIANAV_LAB_STORAGE: private MMC image (optional for desktop, required for launcher and services)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop or services --micom boot or boot-poll)")
+    parser.add_argument("--usb-hub", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_USB_HUB") == "1",
+                        help="MEDIANAV_LAB_USB_HUB=1: connect --usb via a two-port hub (desktop)")
+    parser.add_argument("--usb-second", type=Path, default=env("MEDIANAV_LAB_USB_SECOND"),
+                        help="MEDIANAV_LAB_USB_SECOND: second FAT32 image or data ISO (implies hub)")
     parser.add_argument("--window", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_WINDOW") == "1",
                         help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot or boot-poll)")
     profiles = ("off", "ack", *BOOT_MODES)

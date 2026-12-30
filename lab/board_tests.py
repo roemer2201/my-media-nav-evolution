@@ -532,6 +532,35 @@ class BootTests(unittest.TestCase):
         self.assertEqual(report["usb"]["sectors_read"], 0)
         self.assertNotIn("bus_fault", report)
 
+    def test_two_high_speed_hub_children(self):
+        from desktop import DESKTOP
+        from media import open_disk
+        from pyfatfs.PyFat import PyFat
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        with tempfile.TemporaryDirectory() as work:
+            images = [Path(work) / name for name in ("one.img", "two.img")]
+            for index, disk in enumerate(images):
+                disk.touch()
+                fat = PyFat()
+                fat.mkfs(str(disk), 32, size=(64 + 8 * index) << 20, volume_id=100 + index)
+                fat.close()
+            with open_disk(images[0]) as first, open_disk(images[1]) as second:
+                report = boot(nk, "desktop", False, disk=(first, second))
+        self.assertEqual(report["stop"], DESKTOP)
+        self.assertNotIn("bus_fault", report)
+        hub = report["usb_hub"]
+        self.assertTrue(hub["configured"])
+        self.assertGreater(hub["descriptors"], 0)
+        self.assertGreater(hub["notifications"], 0)
+        self.assertEqual([p["sectors"] for p in hub["ports"]], [131072, 147456])
+        addresses = {hub["address"]}
+        for port in hub["ports"]:
+            self.assertTrue(port["configured"])
+            self.assertGreater(port["sectors_read"], 0)
+            addresses.add(port["address"])
+        self.assertEqual(len(addresses), 3)
+        self.assertTrue(all(addresses))
+
     def test_internal_storage_and_usb(self):
         from desktop import DESKTOP
         from media import open_disk

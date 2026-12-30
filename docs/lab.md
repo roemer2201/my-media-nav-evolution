@@ -88,7 +88,7 @@ sends commands to the MICOM or injects a tap into Windows CE.
 
 ### USB media and sound
 
-Select one image **before startup** with `MEDIANAV_LAB_USB`. Restart to change
+Select the first image **before startup** with `MEDIANAV_LAB_USB`. Restart to change
 it. Open **My Device** and then **MD** in Explorer. The CE USBware driver
 enumerates an emulated high-speed mass storage device and reads its sectors.
 The host opens the source read-only and never mounts it.
@@ -129,6 +129,43 @@ On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 passed playback, volume, mute, standby, previous and stop checks with dummy
 SDL video and audio. Audible speaker output and the LG player remain untested.
 
+### Two high-speed sticks in Explorer
+
+The desktop profile can connect the same media through a virtual two-port
+USB 2.0 hub. Select the topology before startup. These examples assume
+`MEDIANAV_LAB_INPUT` already points to the local NK or upgrade.
+
+```sh
+MEDIANAV_LAB_USB=/path/first.img MEDIANAV_LAB_USB_HUB=1 make -C lab desktop
+MEDIANAV_LAB_USB=/path/first.img MEDIANAV_LAB_USB_SECOND=/path/second.iso make -C lab desktop
+```
+
+The CLI equivalents are `--usb first.img --usb-hub` and
+`--usb first.img --usb-second second.iso`. A second disk implies the hub.
+Both disks are read-only and can be either FAT32 images or data ISOs.
+The PC player and the existing `usb` report refer to the first disk.
+`usb_hub` reports hub configuration, descriptor and interrupt counts
+and each connected port's address, capacity and sector reads.
+
+**Observed with NK 9.1.3.** First a single high-speed stick enumerated
+behind the hub. With two, CE assigned addresses 2 to the hub and 3 and 4
+to the sticks. Explorer showed both `\MD` and `\MD2`. Opening them via the
+touch path showed TONE16 on the first and OTHER16 on the second. The
+distinct directory contents verify the mapping independently of the USB
+counters. The optional firmware regression checks that both drives with
+different capacities are configured and read. It does not infer a drive
+name from those reads.
+
+**Model limits.** The hub returns a class descriptor and port status,
+reports changes on interrupt IN and handles power, reset and change
+acknowledgements. Address zero belongs to the device being enumerated
+until SET_ADDRESS completes. Transfers route by address and endpoint.
+The periodic walker advances by one frame per poll, visits interrupt
+queue heads and leaves a NAKed transfer pending. It does not reproduce
+microframe bandwidth, hotplug, isochronous transfers or split transactions
+for low- or full-speed devices. The LG services profile still takes one
+direct stick. Multiple disks there and physical hubs remain untested.
+
 ### USB hub probe
 
 A test-only class 9 device replaces the stick for one desktop boot in
@@ -148,14 +185,10 @@ it loads 0xa0 and 6, selects descriptor type 0x29 at 0xc09d7034, sets
 length 9 at 0xc09d703c and submits at 0xc09d705c (physical 0x00e8805c).
 The last observed submission preceded the setup packet by six ticks.
 
-This demonstrates hub discovery by the combined CE stack. It does not
-establish independent hub support inside USBware2.dll or successful
-downstream enumeration. The current lab has a single device and polls
-the asynchronous EHCI schedule. Multiple devices would require a hub
-descriptor, per-port power, reset, status and change bits, periodic
-interrupt transfers and routing by address and endpoint, including
-address zero during enumeration. Full- and low-speed children would
-also need split transactions through a transaction translator.
+The probe isolates hub discovery in the combined CE stack. It does not
+establish independent hub support inside USBware2.dll. The
+[two-stick desktop run](#two-high-speed-sticks-in-explorer) continues
+through downstream enumeration in a separate test.
 See the [hub class definitions](https://codebrowser.dev/linux/linux/include/uapi/linux/usb/ch11.h.html).
 
 ### Internal storage
