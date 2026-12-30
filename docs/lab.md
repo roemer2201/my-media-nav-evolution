@@ -314,7 +314,7 @@ and selected helpers. It never sends a message to live LG software.
 2. At 0x22478 the fast-play query must return zero. The call at 0x224d4
    reaches 0x1dd18 and 0x1d244. The saved state at 0x1d258 must equal 1.
 3. The call at 0x1d290 enters 0x1ce90. The lookup at 0x1cf1c checks
-   `HKLM\\LGE\\SystemStatus\\USB\\MassStorage` value `Inserted`.
+   `HKLM\LGE\SystemStatus\USB\MassStorage` value `Inserted`.
    With this set, 0x1cf80 invokes 0x114a0. A non-null control at +4
    and graph state other than 2 at +0x24 let 0x11504 call vtable slot
    +0x1c. The test records the call to a stand-in Run and stops upon
