@@ -7,7 +7,8 @@ from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
-from latency import Control, FRAMES, HEAP, Peer, check_toggle, measure, request, trial
+from latency import (Control, FRAMES, HEAP, MESSAGE, Peer, Suspend, check_toggle,
+                     measure, request, suspend_trial, trial)
 
 
 class Stub:
@@ -146,6 +147,57 @@ class ModelTests(unittest.TestCase):
             main.main()
         run.assert_called_once_with(Path(__file__).read_bytes(), 44100, 80, 600)
 
+    def test_suspend_handler_and_repeated_indication(self):
+        accepted = (2, [(28, 9, 0, 1, MESSAGE + 8, 0)], [(2, 0x8066, 0x3070901, 0)])
+        rejected = (2, [(28, 9, 17, 1, MESSAGE + 8, 49)], [])
+
+        def run(first=accepted, repeat=rejected, flush_at=0, missing_pause=False):
+            p = Stub()
+            p.activate = Mock()
+            replies = iter((first, repeat))
+            calls = []
+
+            def indicate():
+                calls.append(True)
+                if len(calls) == flush_at:
+                    p.events.append(("waveOutReset", len(p.queue)))
+                return next(replies)
+
+            def done():
+                p.queue.pop(0)
+                p.playing = bool(p.queue)
+                if not p.playing and not missing_pause:
+                    p.events.append(("waveOutPause", 0))
+
+            p.indicate, p.complete = indicate, done
+            return suspend_trial(p, 3)
+
+        self.assertEqual(run()["pending_after_indication"], 3)
+        for args in ({"first": rejected}, {"first": (3, *accepted[1:])},
+                     {"first": (2, accepted[1], [])}, {"repeat": accepted},
+                     {"flush_at": 1}, {"flush_at": 2}, {"missing_pause": True}):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                run(**args)
+        with self.assertRaisesRegex(ValueError, "running"):
+            player = Stub()
+            player.activate = Mock()
+            suspend_trial(player, 2)
+
+    def test_suspend_response_layout_and_target(self):
+        p = Suspend.__new__(Suspend)
+        p.cpu = Mock()
+        p.responses, p.posts, p.cursor = [], [], HEAP + 16
+        p.arg = [0, 0x11a, HEAP].__getitem__
+        p.cpu.mem_read.return_value = bytes.fromhex("1c00 09 11 01 000000 34120000 31")
+        p.api("lab", "enqueue")
+        self.assertEqual(p.responses, [(28, 9, 17, 1, 0x1234, 49)])
+        p.arg = [0, 0x11a, HEAP + 16].__getitem__
+        with self.assertRaisesRegex(ValueError, "pointer"):
+            p.api("lab", "enqueue")
+        p.arg = [2, 0x8066, 0x3070901, 0].__getitem__
+        self.assertEqual(p.api("coredll.dll", 865), 1)
+        self.assertEqual(p.posts, [(2, 0x8066, 0x3070901, 0)])
+
     def test_input_bounds(self):
         for args in ((8000, 0, 0), (44100, -1, 0), (44100, 101, 0), (48000, 0, 5001)):
             with self.assertRaisesRegex(ValueError, "expected 44100"):
@@ -160,6 +212,10 @@ class ModelTests(unittest.TestCase):
         results = measure(data)["variants"]
         for n in (11, 5, 3):
             r = results[f"BT{n}"]
+            indication = r["remote_suspend"]
+            self.assertEqual(indication["pending_after_indication"], n)
+            self.assertEqual(indication["on_manual_drain"], [("waveOutPause", 0)])
+            self.assertEqual(indication["pause_enqueue_step"], r["gap_0_ms"]["commands"]["pause"]["enqueue_step"])
             regular = r["gap_0_ms"]
             self.assertEqual(regular["pending_after_pause"], n)
             self.assertAlmostEqual(regular["model_start_ms"], n * 5121 / 48, places=2)

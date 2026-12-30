@@ -973,7 +973,32 @@ selected response delay. Instruction counts are a separate measurement.
 | BT5 | 533.44 ms | continuous | underrun |
 | BT3 | 320.06 ms | underrun | underrun |
 
-**Open.** These are synthetic queue timings. The test has no LG touch
-latency, HCI radio, phone, SBC decoder, real speaker clock or asynchronous
-remote status callback. A faster start is consistent with the lower water
-mark. A faster command or a shorter audible pause on the car is unproven.
+#### Incoming stream suspension
+
+A separate experiment (`remote_suspend` in the JSON) injects one
+synthetic AVDTP Suspend indication into Blue.exe after sending pause.
+This is an audio stream event, distinct from an AVRCP command confirmation.
+The run enters the original HandleAvSuspendInd at 0x1b4a8, downstream of
+the Bluetooth packet decoder. It assumes one active WinPlay filter and
+one stream in state 3. The label, stream handle and window are test IDs.
+Whether and when a real phone sends this event remains unknown.
+
+| 9.1.3 virtual PC | Observation in the isolated process |
+|---|---|
+| 0x1b508, 0x1b578, 0x1b584 | Checks stream handle and state. |
+| 0x1b5b0..0x1b5d8, 0x783f0 | Emits response 0x1c, result zero, to scheduler class 0x11a. |
+| 0x1b5e4, 0x1b5f8, 0x1b5fc | Sets both state fields to 2 and requests notification 0x3070901. |
+| 0x33758, 0x8a2fc | PostMessageW (COREDLL ordinal 865) gets message 0x8066 and that notification as wParam under the chosen window mapping. |
+| 0x1b58c, 0x1b644, 0x1b67c | Repeating Suspend in state 2 returns error 0x31 and posts no second notification. |
+
+In each build pause still took 172 steps to enqueue. Immediately after
+the handler returned, all 11, 5 or 3 pending headers respectively were
+still queued. Neither indication issued a wave call. When the test then
+supplied WOM_DONE for each header, WinPlay called waveOutPause at zero.
+PostMessageW returned success in the fixture. The receiving window did
+not run. A separate consumer could still stop or reset playback sooner.
+
+**Open.** The timings exclude LG touch handling, HCI radio, phone, SBC
+decoding, processing of the posted message and physical speaker timing.
+The lower threshold shortened the simulated start. A faster command or a
+shorter audible pause on the car is unproven.

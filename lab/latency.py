@@ -8,7 +8,7 @@ from collections import deque
 
 import unicorn as uc
 
-from blue import Player, LIST, players
+from blue import LIST, STATE, Player, players
 
 # Internal Blue dispatch messages, operation IDs and expected handler PCs.
 COMMANDS = {
@@ -120,6 +120,88 @@ def request(player, command):
         raise ValueError("control dispatch changed wave output synchronously")
     return {"operation": hex(operation), "handler_step": entry, "packet_step": builder,
             "enqueue_step": steps, "timer_requests_ms": list(player.timers)}
+
+
+class Suspend(Control):
+    """One active stream and a synthetic AVDTP Suspend indication.
+
+    Ignore the primitive ID at +0, which is consumed upstream of the handler.
+    The handle, label and target window are local test IDs.
+    """
+    HANDLE = 17
+    LABEL = 9
+
+    def __init__(self, data):
+        super().__init__(data)
+        self.responses = []
+        self.posts = []
+        self.put(0x10fce0, 2)  # second synthetic UI window
+        self.put(0x10fce8, 1)  # message mapping in 0x336e4
+
+    def activate(self):
+        self.cpu.mem_write(STREAM + 0x21, bytes([3]))
+        self.cpu.mem_write(STREAM + 0x27, bytes([self.HANDLE]))
+        # One active filter. WinPlay table at 0x10f328, stop slot at +0x20.
+        self.put(STREAM + 0x48, 0x10f328)
+        self.put(STREAM + 0x70, STATE)
+        self.cpu.mem_write(STREAM + 0x98, bytes([1]))
+        self.cpu.mem_write(0x10f32f, bytes([3]))
+
+    def api(self, dll, key):
+        if (dll, key) == ("lab", "alloc") and self.arg(0) == 16:
+            if self.cursor > LIST + 0xff0:
+                raise ValueError("suspend response allocation outside lab heap")
+            self.cursor += 16
+            return self.cursor - 16
+        if (dll, key) == ("lab", "enqueue") and self.arg(1) == 0x11a:
+            ptr = self.arg(2)
+            if not HEAP <= ptr <= self.cursor - 16 or ptr % 16:
+                raise ValueError("invalid suspend response pointer")
+            self.responses.append(struct.unpack("<HBBB3xIB", self.cpu.mem_read(ptr, 13)))
+            return 0
+        if (dll, key) == ("coredll.dll", 865):  # PostMessageW
+            self.posts.append(tuple(self.arg(i) for i in range(4)))
+            return 1
+        return super().api(dll, key)
+
+    def indicate(self):
+        self.responses.clear()
+        self.posts.clear()
+        self.cpu.mem_write(MESSAGE, struct.pack("<HBBIB", 0, self.LABEL, 1, MESSAGE + 8, self.HANDLE))
+        self.invoke(0x1b4a8, SESSION, STREAM, MESSAGE)
+        state = self.cpu.mem_read(STREAM + 0x21, 1)[0]
+        return state, self.responses.copy(), self.posts.copy()
+
+
+def suspend_trial(player, threshold):
+    """Check the real handler, including rejection of a repeated indication."""
+    request(player, "play")
+    player.activate()
+    for _ in range(threshold):
+        player.submit(FRAMES * 4)
+    command = request(player, "pause")
+    before = list(player.queue)
+    if not player.playing or len(before) != threshold:
+        raise ValueError("suspend needs a running stream")
+    player.events.clear()
+    response = (0x1c, Suspend.LABEL, 0, 1, MESSAGE + 8, 0)
+    post = (2, 0x8066, 0x3070901, 0)
+    if player.indicate() != (2, [response], [post]):
+        raise ValueError("unexpected stream suspend response or notification")
+    if player.events or not player.playing or list(player.queue) != before:
+        raise ValueError("suspend handler changed wave output synchronously")
+    rejected = (0x1c, Suspend.LABEL, Suspend.HANDLE, 1, MESSAGE + 8, 0x31)
+    if player.indicate() != (2, [rejected], []):
+        raise ValueError("expected repeated suspend rejection")
+    if player.events or not player.playing or list(player.queue) != before:
+        raise ValueError("repeated suspend changed wave output")
+    for _ in before:
+        player.complete()
+    if player.playing or player.queue or list(player.events) != [("waveOutPause", 0)]:
+        raise ValueError("unexpected wave events after suspend")
+    return {"synthetic_indication": True, "pause_enqueue_step": command["enqueue_step"],
+            "stream_state": [3, 2], "posted_wparam": hex(post[2]), "repeat_error": hex(rejected[-1]),
+            "pending_after_indication": len(before), "on_manual_drain": list(player.events)}
 
 
 class Peer:
@@ -264,6 +346,8 @@ def measure(data, rate=48000, delay_ms=0, gap_ms=350):
         check_toggle(player)
         player.stop_output()
         builds[f"BT{threshold}"]["independent_stop"] = list(player.events)[:2]
+    for threshold, player in players(data, factory=Suspend, thresholds=(11, 5, 3)).items():
+        builds[f"BT{threshold}"]["remote_suspend"] = suspend_trial(player, threshold)
     return {"synthetic_peer": True, "clock": "PCM frames, no radio, UI or speaker timing",
             "rate_hz": rate, "peer_delay_ms": delay_ms, "frames_per_block": FRAMES,
             "variants": builds}
