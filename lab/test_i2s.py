@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import pefile
 import unicorn as uc
 
 os.environ["SDL_VIDEODRIVER"] = os.environ["SDL_AUDIODRIVER"] = "dummy"
@@ -203,6 +204,17 @@ class AudioTests(unittest.TestCase):
                 w.speaker.stop()
         finally:
             w.close()
+
+    def test_ce_examples_compile_with_their_audio_imports(self):
+        # Only the optional firmware tests run them. Catch build errors earlier.
+        from build import compile_app
+        apps = Path(__file__).resolve().parent / "apps"
+        for name, wanted in (("speaker.c", {399, 385, 387, 384}), ("mp3test.c", {528, 530, 529})):
+            with self.subTest(name=name):
+                image = pefile.PE(data=compile_app(apps / name))
+                self.assertEqual(image.FILE_HEADER.Machine, 0x166)
+                imports = {item.ordinal for dll in image.DIRECTORY_ENTRY_IMPORT for item in dll.imports}
+                self.assertLessEqual(wanted, imports)
 
     def test_cli_is_opt_in_and_requires_window(self):
         base = ["main.py", "desktop", "--input", __file__, "-s"]
