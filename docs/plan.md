@@ -1,5 +1,8 @@
 # Plan, decisions and open points
 
+See the [2026-12-30 handoff](next-session.md) for the reviewed baseline,
+open PRs, test commands and next experiments.
+
 ## Goal
 Reduce the A2DP start buffering in Blue.exe of the Dacia Media Nav Evolution (first generation,
 software 9.1.3, WinCE 6.0, MIPS32 LE, LG), so that play/pause and track changes react faster.
