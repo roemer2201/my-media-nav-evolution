@@ -1,12 +1,13 @@
-"""Read-only, 512-byte USB media. Never mount guest filesystems on the host."""
+"""512-byte USB media with optional session-only writes. Never mount guest filesystems on the host."""
 
+import mmap
 import os
 import re
 import stat
 import struct
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
 
 SECTOR = 512
@@ -36,6 +37,7 @@ def fat32(boot, sectors):
 class Disk:
     def __init__(self, stream):
         self.stream = stream
+        self._private = None
         length = os.fstat(stream.fileno()).st_size
         self.sectors = length // SECTOR
         if length % SECTOR or not 0 < self.sectors <= 0xffffffff:
@@ -53,9 +55,23 @@ class Disk:
                     return
         raise ValueError("expected FAT32 volume or MBR with a FAT32 primary partition")
 
+    @property
+    def writable(self):
+        return self._private is not None
+
+    def write(self, start, data):
+        if not self.writable:
+            raise ValueError("read-only USB disk")
+        count, tail = divmod(len(data), SECTOR)
+        if tail or not (0 < count <= 65535 and 0 <= start <= self.sectors - count):
+            raise ValueError("USB write outside image or incomplete sector")
+        self._private[start * SECTOR:(start + count) * SECTOR] = data
+
     def read(self, start, count):
         if not (0 <= count <= 65535 and 0 <= start <= self.sectors - count):
             raise ValueError("USB read outside image")
+        if self.writable:
+            return self._private[start * SECTOR:(start + count) * SECTOR]
         self.stream.seek(start * SECTOR)
         data = self.stream.read(count * SECTOR)
         if len(data) != count * SECTOR:
@@ -128,18 +144,20 @@ def convert_iso(source, target, progress=None):
 
 
 @contextmanager
-def open_disk(path, *, progress=None):
+def open_disk(path, *, progress=None, session_writes=False):
     if path is None:
         yield None
         return
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("USB input must be a regular image file")
-    with path.open("rb") as source:
+    with ExitStack() as stack:
+        source = stack.enter_context(path.open("rb"))
         if path.suffix.lower() == ".iso":
-            with tempfile.TemporaryDirectory(prefix="medianav-usb-") as directory:
-                temp = Path(directory) / "stick.img"
-                convert_iso(source, temp, progress)
-                with temp.open("rb") as stream:
-                    yield Disk(stream)
-        else:
-            yield Disk(source)
+            directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="medianav-usb-"))
+            temp = Path(directory) / "stick.img"
+            convert_iso(source, temp, progress)
+            source = stack.enter_context(temp.open("rb"))
+        disk = Disk(source)
+        if session_writes:
+            disk._private = stack.enter_context(mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_COPY))
+        yield disk

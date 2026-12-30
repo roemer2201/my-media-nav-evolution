@@ -97,6 +97,8 @@ def run(parser, args):
         parser.error("--output is for desktop, storage, build or services --micom boot or boot-poll")
     if args.usb is not None and cmd != "desktop" and not home:
         parser.error("--usb is for desktop or services --micom boot or boot-poll only")
+    if args.usb_session_writes and args.usb is None:
+        parser.error("--usb-session-writes requires --usb")
     hub = args.usb_hub or args.usb_second is not None
     if hub and (cmd != "desktop" or args.usb is None):
         parser.error("--usb-hub and --usb-second require desktop with --usb")
@@ -116,8 +118,10 @@ def run(parser, args):
         else:
             nk = path.read_bytes()
         frames = []
-        progress = None if args.silent else report_progress
-        with open_storage(args.storage) as storage, open_disk(args.usb, progress=progress) as disk:
+        media_options = {"progress": None if args.silent else report_progress}
+        if args.usb_session_writes:
+            media_options["session_writes"] = True
+        with open_storage(args.storage) as storage, open_disk(args.usb, **media_options) as disk:
             if cmd in ("launcher", "services"):
                 interactive = args.window
                 capture = (open(args.capture_com2, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
@@ -125,7 +129,7 @@ def run(parser, args):
             else:
                 interactive = not args.output
                 capture = nullcontext()
-            second = open_disk(args.usb_second, progress=progress) if args.usb_second else nullcontext()
+            second = open_disk(args.usb_second, **media_options) if args.usb_second else nullcontext()
             with capture as stream, second as extra:
                 view = Window(disk) if interactive else None
                 if hub:
@@ -214,6 +218,9 @@ def main():
                         help="MEDIANAV_LAB_STORAGE: private MMC image (optional for desktop, required for launcher and services)")
     parser.add_argument("--usb", type=Path, default=env("MEDIANAV_LAB_USB"),
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop or services --micom boot or boot-poll)")
+    parser.add_argument("--usb-session-writes", action=argparse.BooleanOptionalAction,
+                        default=env("MEDIANAV_LAB_USB_SESSION_WRITES") == "1",
+                        help="MEDIANAV_LAB_USB_SESSION_WRITES=1: allow temporary guest writes on all USB disks")
     parser.add_argument("--usb-hub", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_USB_HUB") == "1",
                         help="MEDIANAV_LAB_USB_HUB=1: connect --usb via a two-port hub (desktop)")
     parser.add_argument("--usb-second", type=Path, default=env("MEDIANAV_LAB_USB_SECOND"),

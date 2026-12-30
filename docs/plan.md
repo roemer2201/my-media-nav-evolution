@@ -128,6 +128,14 @@ request counter and code evidence for the illumination and ignition flags.
 Establish the remaining bits and their source before modeling a reply.
 Write effects and physical responses remain unverified.
 
+### USB write policy
+
+[Private USB writes](lab.md#session-only-usb-writes) are opt-in. The
+9.1.3 LG startup and MP3 indexing control observed no writes. Explorer
+launches of both NNG sync utilities caused writes on an empty stick.
+A full map update and attribution of individual writes remain open.
+Keep all source images read-only.
+
 ### Timer and storage checks
 
 The [interrupt tests](lab.md#interrupt-scheduling-and-mmc-status) reproduce

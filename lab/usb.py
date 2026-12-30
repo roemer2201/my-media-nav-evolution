@@ -1,4 +1,4 @@
-"""A read-only high-speed USB mass storage device for the CE USBware driver."""
+"""A high-speed USB mass storage device for the CE USBware driver."""
 
 import struct
 
@@ -18,18 +18,28 @@ class Stick:
     def __init__(self, disk, serial="09130001"):
         self.disk = disk
         self.serial = serial
+        self.writable = getattr(disk, "writable", False) is True
         self.sectors_read = 0
+        self.write_commands = self.writes_completed = self.sectors_written = 0
         self.reset()
 
     def report(self):
         return {"configured": self.configured, "sectors_read": self.sectors_read,
-                "sectors": self.disk.sectors, "read_only": True}
+                "sectors": self.disk.sectors, "read_only": not self.writable,
+                "write_commands": self.write_commands, "writes_completed": self.writes_completed,
+                "sectors_written": self.sectors_written}
 
     def reset(self):
         self.configured = False
         self.sense = (0, 0)
-        self.control = self.data = self.status = b""
-        self.discard = self.fill = 0
+        self.control = b""
+        self.reset_bulk()
+
+    def reset_bulk(self):
+        self.data = self.status = b""
+        self.write_start = None
+        self.pending = bytearray()
+        self.out_remaining = self.fill = 0
 
     def setup(self, packet):
         if len(packet) != 8:
@@ -56,8 +66,7 @@ class Stick:
         elif kind == 0xa1 and request == 0xfe:
             response = b"\0"  # max LUN
         elif kind == 0x21 and request == 0xff:
-            self.status = self.data = b""
-            self.discard = self.fill = 0
+            self.reset_bulk()
         elif request == 0:
             response = bytes(2)
         elif request not in (1, 5):
@@ -84,8 +93,9 @@ class Stick:
             key, asc = self.sense
             result = bytes((0x70, 0, key, 0, 0, 0, 0, 10, 0, 0, 0, 0, asc, 0, 0, 0, 0, 0))[:cdb[4]]
             self.sense = (0, 0)
-        elif op in (0x1a, 0x5a):  # MODE SENSE with write protect
-            result = bytes((3, 0, 0x80, 0)) if op == 0x1a else bytes((0, 6, 0, 0x80, 0, 0, 0, 0))
+        elif op in (0x1a, 0x5a):  # MODE SENSE
+            wp = 0 if self.writable else 0x80
+            result = bytes((3, 0, wp, 0)) if op == 0x1a else bytes((0, 6, 0, wp, 0, 0, 0, 0))
         elif op == 0x28:  # READ(10)
             start, count = struct.unpack_from(">IxH", cdb, 2)
             if start + count > self.disk.sectors or count * SECTOR != length or flags != 128:
@@ -94,16 +104,28 @@ class Stick:
                 result = self.disk.read(start, count)
                 self.sectors_read += count
         elif op in (0x0a, 0x2a, 0xaa, 0x8a):
-            error = (7, 0x27)  # data protect
+            self.write_commands += 1
+            start, count = struct.unpack_from(">IxH", cdb, 2)
+            if not self.writable:
+                error = (7, 0x27)  # data protect
+            elif op != 0x2a:
+                error = (5, 0x20)
+            elif size != 10 or flags or length != count * SECTOR:
+                error = (5, 0x24)
+            elif start + count > self.disk.sectors:
+                error = (5, 0x21)
+            elif count:
+                self.write_start = start
         elif op not in (0, 0x1b, 0x1e, 0x35):
             error = (5, 0x20)
         if error:
             self.sense = error
-        self.discard = 0 if flags & 128 else length
+        self.out_remaining = 0 if flags & 128 else length
         # Pad the data stage of a failed read, so its CSW is not taken for data.
         self.fill = length if error and flags & 128 else 0
         self.data = result[:length]
-        self.status = struct.pack("<4sIIB", b"USBS", tag, length - len(self.data), bool(error))
+        residue = 0 if self.write_start is not None else length - len(self.data)
+        self.status = struct.pack("<4sIIB", b"USBS", tag, residue, bool(error))
 
     def transfer(self, endpoint, pid, data, size):
         if not endpoint:
@@ -113,11 +135,23 @@ class Stick:
                 result, self.control = self.control[:size], self.control[size:]
                 return result
         elif endpoint == 2 and pid == 0:
-            if self.discard:
-                self.discard = max(self.discard - size, 0)
+            if self.out_remaining:
+                if size != len(data) or size > self.out_remaining:
+                    raise ValueError("invalid bulk OUT data length")
+                self.out_remaining -= size
+                if self.write_start is not None:
+                    self.pending.extend(data)
+                    if not self.out_remaining:
+                        self.disk.write(self.write_start, self.pending)
+                        self.sectors_written += len(self.pending) // SECTOR
+                        self.writes_completed += 1
+                        self.pending.clear()
+                        self.write_start = None
             else:
                 self.command(data)
         elif endpoint == 1 and pid == 1:
+            if self.out_remaining:
+                raise ValueError("bulk OUT data incomplete")
             if self.data:
                 result, self.data = self.data[:size], self.data[size:]
             elif self.fill:
