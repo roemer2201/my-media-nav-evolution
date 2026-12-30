@@ -6,8 +6,8 @@
    current PR heads, reviews and CI. The table below is a dated snapshot.
    The last verified main was `952dd72`, with #15 through #21 merged
    in order using merge commits.
-2. **Leave the follow-ups open for Claude's review.** Each starts from
-   that main. Select the relevant head for testing. A fresh detached
+2. **Claude reviewed the follow-ups on 2026-12-30.** See the notes below
+   the table. Each starts from that main. Select the relevant head for testing. A fresh detached
    worktree also works, for example
    `git worktree add --detach ../nav-review origin/feature/ce-nav-menu`.
    Use a new directory. Never publish a temporary integration merge.
@@ -17,13 +17,23 @@
    tests before a future authorized merge. Document the actual firmware
    coverage in every PR.
 
-| PR | Branch | Tested head | Scope |
-|---|---|---|---|
-| [22](https://github.com/roemer2201/my-media-nav-evolution/pull/22) | feature/ce-winplay-stop | ff26ec4 | WinPlay stop and PCM discard |
-| [23](https://github.com/roemer2201/my-media-nav-evolution/pull/23) | feature/ce-player-resume | 8ea19fb | Isolated MgrUSB virtual resume |
-| [24](https://github.com/roemer2201/my-media-nav-evolution/pull/24) | feature/ce-usb-session-writes | dc8f4c1 | Private USB writes and counters |
-| [25](https://github.com/roemer2201/my-media-nav-evolution/pull/25) | feature/ce-lg-second-stick | 434a4b5 | LG two-stick observations only |
-| [26](https://github.com/roemer2201/my-media-nav-evolution/pull/26) | feature/ce-nav-menu | b53485f | Optional lab menu and board snapshot |
+| PR | Branch | Firmware-tested head | Reviewed head | Scope |
+|---|---|---|---|---|
+| [22](https://github.com/roemer2201/my-media-nav-evolution/pull/22) | feature/ce-winplay-stop | ff26ec4 | ff26ec4 | WinPlay stop and PCM discard |
+| [23](https://github.com/roemer2201/my-media-nav-evolution/pull/23) | feature/ce-player-resume | 8ea19fb | db0d04e | Isolated MgrUSB virtual resume |
+| [24](https://github.com/roemer2201/my-media-nav-evolution/pull/24) | feature/ce-usb-session-writes | dc8f4c1 | 5d694d9 | Private USB writes and counters |
+| [25](https://github.com/roemer2201/my-media-nav-evolution/pull/25) | feature/ce-lg-second-stick | 434a4b5 | 434a4b5 | LG two-stick observations only |
+| [26](https://github.com/roemer2201/my-media-nav-evolution/pull/26) | feature/ce-nav-menu | b53485f | 07fa4df | Optional lab menu and board snapshot |
+
+**Review notes.** #24 now opens writable stick images larger than RAM and
+swap. The internal storage uses the same mapping function. #26 has tests
+for the report binding, sliding taps and standby. #23 has a corrected
+registry path in the text. The review had no firmware. Repeat the firmware
+suites on the combined reviewed heads before merging.
+
+Every branch without an open PR was fully contained in main at `952dd72`.
+Check with `git branch -r --merged origin/main`. Delete branches only when
+the owner asks for it.
 
 ## Reproduce the baseline
 
