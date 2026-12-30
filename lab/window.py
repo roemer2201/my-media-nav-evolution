@@ -214,12 +214,15 @@ class Window:
             self.index = -1
         self.draw_controls()
 
+    def events(self, pixels, buttons):
+        return pg.event.get()
+
     def __call__(self, pixels, buttons):
         """Forward LCD clicks as calibrated down/up samples and reserve the strip for the host."""
         shortcuts = {pg.K_F5: "next", pg.K_F6: "stop", pg.K_m: "mute",
                      pg.K_MINUS: "down", pg.K_PLUS: "up", pg.K_F8: "power",
                      pg.K_KP_MINUS: "down", pg.K_KP_PLUS: "up"}
-        for event in pg.event.get():
+        for event in self.events(pixels, buttons):
             if event.type == pg.QUIT or event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE:
                 return False
             if event.type == pg.KEYDOWN:

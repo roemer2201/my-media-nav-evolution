@@ -1444,6 +1444,47 @@ hardware. The short `boot` and `bench` traces still stop at OEMInit with
   Bluetooth transport and the external audio codec are outside this model.
   The optional [guest monitor](#guest-i2s-audio) follows PSC2 TX DMA.
 
+### Optional Nav menu
+
+Set `ROOT` to the extracted upgrade directory and `MMC` to the internal
+image, both absolute paths. Start the LG window in the emulator.
+
+```sh
+MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="${MMC}" \
+  MEDIANAV_LAB_MICOM=boot-poll MEDIANAV_LAB_WINDOW=1 MEDIANAV_LAB_NAV_MENU=1 \
+  make -C lab services
+```
+
+The equivalent option is `--nav-menu`. It defaults to off and requires
+`services --micom boot` or `boot-poll` with `--window`. Use `--no-nav-menu`
+to override the environment. Tap **Nav** on the verified English 9.1.3
+home screen. Both ends of the tap must be in the tile. The host pauses
+the guest while the menu is visible. Escape goes back one level.
+
+- **Navigation** forwards the original press and release to CE. Original
+  prompts, including the driving warning, stay in the normal LG flow.
+- **Farbjagd** runs a locally compiled MIPS application in the separate
+  lab GUI backend. Tap the orange square nine times in sequence. A miss
+  on a different square resets the score. Choose **Ende** to return.
+- **Hardware** shows the emulated CPU model, mapped RAM, display format,
+  RTC and touch counts, synthetic MICOM profile, COM2 byte counts, storage
+  activity and optional PCM count. The model and memory size describe the
+  lab configuration. Counters are sampled on entry. **In Bericht aufnehmen**
+  keeps the latest selected sample under `kernel.lab_snapshot` in the
+  usual JSON output at exit. Omit silent mode to see it. No export or
+  network transfer is initiated. The snapshot omits paths, identifiers
+  and raw traffic. Other parts of the normal boot report can contain
+  local paths and serial diagnostics. Share only the selected object.
+
+**Observed with 9.1.3.** A dummy SDL window on the original boot-poll
+home screen accepted all nine hits, returned to the menu and collected a
+snapshot with zero guest touch samples. After returning home and selecting
+Navigation, CE recorded exactly two samples and displayed the normal
+caution screen. The test stopped there. This is a lab window feature.
+It neither replaces the installed navigation program nor measures the
+physical unit. Standalone CE compilation uses the same build command as
+the other examples with `--input lab/apps/Farbjagd.c`.
+
 ### Navigation startup observation
 
 A separate test used an unmodified copy of the update's `Storage Card4/NNG`
