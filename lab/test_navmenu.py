@@ -4,11 +4,11 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ["SDL_VIDEODRIVER"] = os.environ["SDL_AUDIODRIVER"] = "dummy"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from navmenu import NavWindow, pg
+from navmenu import NavWindow, pg, snapshot
 from window import Window
 
 FRAME = bytes(800 * 480 * 2)
@@ -113,6 +113,35 @@ class MenuTests(unittest.TestCase):
         pg.event.post(pg.event.Event(pg.QUIT))
         self.assertFalse(self.view(FRAME, self.buttons))
         self.assertFalse(self.buttons)
+
+    def test_tiles_need_press_and_release_and_standby_blocks_the_menu(self):
+        gesture((400, 330))
+        gesture((400, 430), (654, 300))  # slide onto Hardware
+        gesture((654, 300), (400, 430))  # slide off Hardware
+        gesture((700, 51))
+        with patch.object(self.view, "paint", wraps=self.view.paint) as paint:
+            self.assertTrue(self.view(FRAME, self.buttons))
+        self.assertTrue(all(call.args in ((), (None, None)) for call in paint.call_args_list))
+        self.view.control("power")
+        gesture((400, 330))
+        with patch.object(self.view, "menu") as menu:
+            self.assertTrue(self.view(FRAME, self.buttons))
+        menu.assert_not_called()
+        self.assertFalse(self.buttons)
+
+    def test_kernel_attaches_a_report_the_snapshot_can_read(self):
+        from kernel import Kernel
+        from test_lab import printer
+        blob = printer(b"[LAUNCHER] Launching failed. [0x00000002]\r\n")
+        view = Mock(return_value=True)
+        with patch("kernel.NK_SHA256", hashlib.sha256(blob).hexdigest()), patch("desktop.MMC") as card:
+            card.return_value.report.return_value = {"sectors_read": 6, "sectors_written": 1}
+            Kernel(blob).trace(5000, target="services", micom="boot-poll", storage=object(), view=view)
+            (report,), _ = view.bind_report.call_args
+            result = snapshot(report())
+        self.assertEqual(result["micom_profile"], "boot-poll")
+        self.assertEqual(result["mmc_read"], 6)
+        self.assertFalse(result["usb_configured"])
 
     def test_cli_rejects_non_lg_and_headless(self):
         import main
