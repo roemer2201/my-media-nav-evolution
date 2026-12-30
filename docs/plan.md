@@ -60,6 +60,18 @@ Explorer opened distinct filesystems as `\MD` and `\MD2`. Keep LG services on
 one direct disk pending a separate guest test. Hotplug and full-speed
 devices remain outside the experiment.
 
+## Bluetooth control and audio timing (2026-12-30)
+
+The [command experiment](lab.md#bluetooth-command-timing) reached the same
+AVRCP enqueue points on the original, BT5 and the in-memory BT3 variant.
+At 48 kHz, BT3 ran dry during a simulated 350 ms gap. BT5 survived that
+gap but ran dry at 600 ms. A synthetic [stream suspension](lab.md#incoming-stream-suspension)
+reached the real Blue.exe handler. It posted 0x3070901 and left the
+pending buffers intact. The [AppMain receiver](lab.md#deliver-the-notification-to-appmain)
+returned without issuing a command under either tested flag. A manual
+drain led to waveOutPause at zero. Check concurrent events and the
+phone round trip before predicting audible pause latency.
+
 ## ISO conversion (2026-12-29)
 
 The [USB window startup](lab.md#usb-media-and-sound) now reports progress

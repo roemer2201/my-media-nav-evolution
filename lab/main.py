@@ -151,6 +151,12 @@ def run(parser, args):
         return {"kernel": kernel, "wave": compare(blue)}
     if cmd in ("boot", "boot-psc", "explore"):
         return {"kernel": boot(path.read_bytes(), cmd, args.verbose)}
+    if cmd == "blue-timing":
+        from latency import measure
+        if path.is_dir() or path.suffix.lower() == ".lgu":
+            blue, app = firmware_files(path, ("System/Blue.exe", "System/AppMain.exe"))
+            return measure(blue, args.rate, args.peer_ms, args.gap_ms, appmain=app)
+        return measure(path.read_bytes(), args.rate, args.peer_ms, args.gap_ms)
     if cmd == "blue":
         return {"wave": compare(path.read_bytes())}
 
@@ -187,12 +193,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     env = os.environ.get
     parser.add_argument("command", nargs="?", default=env("MEDIANAV_LAB_COMMAND", "demo"),
-                        choices=("demo", "build", "run", "smoke", "firmware", "bench", "blue", "boot",
+                        choices=("demo", "build", "run", "smoke", "firmware", "bench", "blue", "blue-timing", "boot",
                                  "boot-psc", "explore", "desktop", "launcher", "services", "storage", "exports"),
                         help="MEDIANAV_LAB_COMMAND (default: demo)")
     parser.add_argument("--input", type=Path, default=env("MEDIANAV_LAB_INPUT"),
                         help="MEDIANAV_LAB_INPUT: demo/build/smoke C source (default radio.c), run trusted PE, "
-                             "bench/firmware full LGU or Storage Card, blue Blue.exe, storage extracted upgrade folder, "
+                             "bench/firmware full LGU or Storage Card, blue/blue-timing Blue.exe, "
+                             "blue-timing also full LGU or Storage Card for AppMain, storage extracted upgrade folder, "
                              "desktop/launcher/services full LGU, Storage Card or NK.bin, boot/boot-psc/explore/exports NK.bin")
     parser.add_argument("--output", type=Path, default=env("MEDIANAV_LAB_OUTPUT"),
                         help="MEDIANAV_LAB_OUTPUT: new PE (build), internal IMG (storage) or PNG (desktop, services --micom boot or boot-poll)")
@@ -211,6 +218,12 @@ def main():
                         help="MEDIANAV_LAB_MICOM: synthetic startup input (services only, default off)")
     # Recording needs the switch on every run. Never enable it through the environment.
     parser.add_argument("--capture-com2", type=Path, help="save raw guest TX to a new private file (services only)")
+    parser.add_argument("--rate", type=int, default=env("MEDIANAV_LAB_RATE", "48000"),
+                        help="blue-timing PCM Hz, 44100 or 48000 (MEDIANAV_LAB_RATE)")
+    parser.add_argument("--peer-ms", type=int, default=env("MEDIANAV_LAB_PEER_MS", "0"),
+                        help="blue-timing synthetic delay per command, 0..100 ms (MEDIANAV_LAB_PEER_MS)")
+    parser.add_argument("--gap-ms", type=int, default=env("MEDIANAV_LAB_GAP_MS", "350"),
+                        help="blue-timing interruption, 0..5000 ms (MEDIANAV_LAB_GAP_MS)")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("-s", "--silent", action="store_true", help="errors only (MEDIANAV_LAB_SILENT=1)")
     group.add_argument("-v", "--verbose", action="store_true", help="include hashes (MEDIANAV_LAB_VERBOSE=1)")
