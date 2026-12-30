@@ -8,9 +8,10 @@ import struct
 from collections import deque
 
 import unicorn as uc
+from unicorn import mips_const as reg
 
 from blue import LIST, STATE, Player, players
-from guest import Guest, RW, STACK
+from guest import Guest, RETURN, RW, STACK
 
 # Internal Blue dispatch messages, operation IDs and expected handler PCs.
 COMMANDS = {
@@ -407,4 +408,97 @@ def measure(data, rate=48000, delay_ms=0, gap_ms=350, *, appmain=None):
         builds[f"BT{threshold}"]["remote_suspend"] = suspend_trial(player, threshold, appmain)
     return {"synthetic_peer": True, "clock": "PCM frames, no radio, UI or speaker timing",
             "rate_hz": rate, "peer_delay_ms": delay_ms, "frames_per_block": FRAMES,
-            "variants": builds}
+            "variants": builds, "stop_trials": stop_trials(data)}
+
+
+# Stop after the filter call and before the subsequent close. The remaining
+# session teardown is outside the single-filter fixture.
+STOP_ROUTES = {
+    "stop": (0x1070503, (0x2f378, 0x1f174, 0x1f1a0, 0x1ee64, 0x1eef4), 0x1eefc),
+    "navigation_stop": (0x1070505, (0x2f3d8, 0x1cd04, 0x1cdcc), 0x1cdd4),
+}
+STOP_CHAIN = (0x25d28, 0x26100, 0x27028, 0x2705c, 0x270ac)
+PARTIAL = STATE + 0x334
+
+
+def stop_control(player, command):
+    """Run a positive control to the instruction after the stop call."""
+    message, prefix, end = STOP_ROUTES[command]
+    route = prefix + STOP_CHAIN
+    seen = []
+
+    def step(cpu, pc, width, user):
+        if pc in route and (pc != 0x25d28 or player.arg(2) == 5):
+            seen.append(pc)
+
+    player.put(MESSAGE + 8, message)
+    player.events.clear()
+    pending = len(player.queue)
+    cpu = player.cpu
+    hook = cpu.hook_add(uc.UC_HOOK_CODE, step, begin=0x10000, end=0xeffff)
+    try:
+        cpu.reg_write(reg.UC_MIPS_REG_SP, STACK + 0xff00)
+        cpu.reg_write(reg.UC_MIPS_REG_RA, RETURN)
+        cpu.reg_write(reg.UC_MIPS_REG_A0, SESSION)
+        cpu.reg_write(reg.UC_MIPS_REG_A1, MESSAGE)
+        cpu.emu_start(0x2f2b0, end, timeout=1_000_000, count=50000)
+    finally:
+        cpu.hook_del(hook)
+    if (cpu.reg_read(reg.UC_MIPS_REG_PC) != end or tuple(seen) != route
+            or not pending or player.playing or list(player.events) != [
+                ("waveOutReset", pending), ("waveOutPause", pending)]):
+        raise ValueError(f"incomplete {command} filter stop")
+    return [hex(pc) for pc in seen]
+
+
+def discard_trial(player, command, threshold):
+    """Try a local discard only after accepted suspend or a modeled boundary."""
+    before = list(player.queue)
+    player.submit(4)
+    player.events.clear()
+    stop_calls = []
+    hook = player.cpu.hook_add(uc.UC_HOOK_CODE, lambda *args: stop_calls.append(1),
+                               begin=0x27028, end=0x27028)
+    try:
+        request(player, command)
+        if command == "pause":
+            ok = (0x1c, Suspend.LABEL, 0, 1, MESSAGE + 8, 0)
+            if player.indicate() != (2, [ok], [(2, 0x8066, 0x3070901, 0)]):
+                raise ValueError("discard requires accepted suspend")
+    finally:
+        player.cpu.hook_del(hook)
+    if (stop_calls or player.events or not player.playing or len(before) != threshold
+            or list(player.queue) != before or player.word(PARTIAL) != 4):
+        raise ValueError("unexpected output before synthetic discard")
+
+    # Counterfactual only. No bytes in the file or executable code are edited.
+    player.stop_output()
+    if player.queue or player.playing or player.word(PARTIAL) != 4:
+        raise ValueError("unexpected partial block after WinPlay stop")
+    player.put(PARTIAL, 0)
+    player.submit(FRAMES * 4 - 4)
+    if player.queue or player.playing:
+        raise ValueError("stale PCM after discard")
+    for n in range(1, threshold + 1):
+        player.submit(4 if n == 1 else FRAMES * 4)
+        if (len(player.queue) != n or player.playing != (n == threshold)
+                or player.word(player.queue[-1] + 4) != FRAMES * 4):
+            raise ValueError("unexpected refill after discard")
+    return {"boundary": "accepted_suspend" if command == "pause" else "assumed_track_change",
+            "natural_stop_calls": len(stop_calls), "synthetic_discard": True,
+            "headers_discarded": len(before), "partial_bytes_after_stop": 4,
+            "restart_headers": len(player.queue)}
+
+
+def stop_trials(data):
+    results = {}
+    for command in (*STOP_ROUTES, "pause", "next", "previous"):
+        for n, player in players(data, factory=Suspend, thresholds=(11, 5, 3)).items():
+            request(player, "play")
+            player.activate()
+            for _ in range(n):
+                player.submit(FRAMES * 4)
+            result = (stop_control(player, command) if command in STOP_ROUTES
+                      else discard_trial(player, command, n))
+            results.setdefault(f"BT{n}", {})[command] = result
+    return results

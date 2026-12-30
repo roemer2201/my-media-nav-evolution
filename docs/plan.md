@@ -72,6 +72,12 @@ returned without issuing a command under either tested flag. A manual
 drain led to waveOutPause at zero. Check concurrent events and the
 phone round trip before predicting audible pause latency.
 
+[WinPlay stop controls](lab.md#which-messages-stop-winplay) verified
+two operation-5 paths. The isolated pause and track commands kept the
+headers queued. The lab-only discard also had to clear partial PCM.
+Confirm an actual track boundary and callback ordering before considering
+a firmware change. No new package.
+
 ## ISO conversion (2026-12-29)
 
 The [USB window startup](lab.md#usb-media-and-sound) now reports progress
