@@ -57,8 +57,10 @@ request in the 9.1.3 USB stack. The builder is in USBware.dll. The test
 stops there. A separate [desktop hub](lab.md#two-high-speed-sticks-in-explorer)
 implements high-speed ports, address routing and periodic interrupt IN.
 Explorer opened distinct filesystems as `\MD` and `\MD2`. Keep LG services on
-one direct disk pending a separate guest test. Hotplug and full-speed
-devices remain outside the experiment.
+one direct disk. In the [LG comparison](lab.md#two-sticks-during-lg-startup)
+both ports saw reads, but the only MP3 observed in MgrUSB followed
+port 1. With an empty first disk the second track did not reach the
+monitored path. Manual selection and hotplug remain open.
 
 ## Bluetooth control and audio timing (2026-12-30)
 
