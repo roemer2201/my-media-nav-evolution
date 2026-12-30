@@ -115,8 +115,8 @@ Investigate the exfat.dll alignment error seen with a large ISO present
 at reset. Identical runs before and after the EHCI page fix ruled out
 reserved pointer bits and C_Page in this sample. With a stick attached, two Settings touch samples reached the
 driver but the expected Audio Settings screen was absent at the comparison
-point. Investigate guest input readiness. See the guest audio update below
-for indexing and playback evidence.
+point. Investigate guest input readiness. Separate sections cover media
+indexing and guest audio.
 Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.
