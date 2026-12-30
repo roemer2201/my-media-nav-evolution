@@ -82,7 +82,10 @@ Keep the existing filename and size checks when optimizing it.
 
 The [MgrUSB experiment](lab.md#lg-media-indexing) confirmed discovery,
 two opens of a generated MP3, a successful read and the indexing-complete
-path in 9.1.3. Check decoding separately before claiming guest audio output.
+path in 9.1.3. The [virtual resume test](lab.md#missing-virtual-resume)
+observed virtual pause but no matching AppMain 0x6f. A separate
+MgrUSB dispatcher fixture reached the graph call with 0x6f. Identify
+the normal sender transition and verify guest PCM separately.
 
 ## Lab update (2026-12-29)
 
