@@ -127,7 +127,157 @@ work="$(mktemp -d "${PWD}/media.XXXXXXXX")" &&
 On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 `Test 1.mp3` from a Joliet ISO. The player loaded a silent test MP3 and
 passed playback, volume, mute, standby, previous and stop checks with dummy
-SDL video and audio. Audible speaker output and the LG player remain untested.
+SDL video and audio. For CE playback see [guest I2S audio](#guest-i2s-audio).
+
+### Guest I2S audio
+
+Add `--guest-audio` to an interactive `desktop` or to `services --micom boot
+--window` (also `boot-poll`). The Makefile equivalent is
+`MEDIANAV_LAB_GUEST_AUDIO=1`. It defaults to off. Use `--no-guest-audio`
+to override the environment. This requires the native board build.
+
+The strip says **CE AUDIO**. Volume and mute control the guest monitor.
+Standby discards audio until the display wakes. Host PREV, PLAY/NEXT and
+STOP are disabled so that playback by the PC cannot be mistaken for CE
+output. `kernel.guest_audio` counts DMA buffers, non-silent buffers, frames,
+rates and host drops. No raw samples are written. The monitor accepts up to one
+queued block beyond the current one. The emulator waits at most 100 ms
+for a slot and reports drops. Emulation can run slower than real time.
+Audio can have gaps even with zero drops.
+
+#### Reproduce the CE tests
+
+From the repository root, set `ROOT` to the absolute extracted upgrade
+directory. Install the normal lab dependencies, FFmpeg, dosfstools and
+mtools. Use a new directory for the two lab applications and one test tone.
+
+```sh
+make -C lab setup
+work="$(mktemp -d)"
+lab/.venv/bin/python -I lab/main.py build --input lab/apps/speaker.c --output "${work}/Speaker.exe"
+lab/.venv/bin/python -I lab/main.py build --input lab/apps/mp3test.c --output "${work}/MP3Test.exe"
+ffmpeg -nostdin -n -loglevel error -f lavfi -i "sine=frequency=997:sample_rate=44100:duration=4" \
+  -ac 2 -b:a 128k -map_metadata -1 -write_xing 0 -id3v2_version 0 "${work}/TONE16.MP3"
+truncate -s 64M "${work}/audio.img"
+mkfs.vfat -F 32 -n AUDIO "${work}/audio.img"
+mcopy -i "${work}/audio.img" "${work}/Speaker.exe" "${work}/MP3Test.exe" "${work}/TONE16.MP3" ::/
+MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_USB="${work}/audio.img" \
+  MEDIANAV_LAB_GUEST_AUDIO=1 make -C lab desktop
+```
+
+Open My Device, then MD. Start with low PC volume. Double-click Speaker
+for a short 1 kHz stereo test, then MP3Test for the four-second clip.
+MP3Test uses the fixed path `\MD\TONE16.MP3`. Both examples run only in
+full CE. The lightweight demo backend has no COM or wave driver.
+
+The optional `MEDIANAV_LAB_TEST_IMAGE` board tests build the programs in
+private temporary directories, launch them with Explorer double-clicks and
+check the outgoing samples without requiring speakers. The MP3 test uses
+FFmpeg only to generate the input and skips if that encoder is unavailable.
+
+#### Driver and firmware evidence
+
+**Observed in 9.1.3.** NK contains wavedev2_i2s.dll and wavedev2_i2s2.dll.
+The first initializes PSC2 at 0xc09088b4. CE wave device zero used TX
+channel 2 at 0x14002200. Its two alternating 64-byte descriptor slots
+point at PCM buffers and the FIFO at 0x10a0201c. Interrupt 75 is shared
+with MMC. The driver switches clock at 0xc09085b4. It waits for device
+ready to clear at 0xc0908618, then serial ready at 0xc0908640, and later
+for both to return at 0xc0908778 and 0xc09087b4. A permanently ready
+controller stalled the 48 to 44.1 kHz switch. The audio profile derives
+these bits from control and configuration writes.
+
+**Simulation.** Only the observed stereo PCM16 TX path at 44.1 and 48 kHz
+is supported. A delivered RTC interrupt advances a synthetic millisecond.
+The next valid page enters the output FIFO before the previous completion
+interrupt is served. Waiting until after that IRQ lost the last 2944 bytes
+when the driver stopped the channel. The speaker test now checks all 12000
+stereo frames, including the short tail, and both channels across every
+page boundary. There is no capture device, external codec, amplifier or
+hardware timing model.
+
+**Playback.** A separate CE test program creates the DirectShow graph,
+renders the USB file and calls IMediaControl::Run. The original CE stack
+decoded the MP3 and changed the output rate to 44.1 kHz. The local test
+checks duration, both channels and the 997 Hz tone in two steady seconds.
+The host monitor was tested with SDL dummy audio. Physical speaker output
+and gap-free real-time playback remain unverified.
+
+| 9.1.3 guest path | PCM frames | DMA buffers | Rate | SDL dummy drops |
+|---|---:|---:|---:|---:|
+| Speaker, waveOut | 12000 | 12 | 48000 Hz | 0 |
+| MP3Test, DirectShow | 174848 | 176 | 44100 Hz | 0 |
+
+All 250 periods of the speaker test reached the sink. The decoded MP3
+produced about 3.965 seconds of samples, with 173 non-silent buffers.
+The test allows for lead-in and trailing padding. It does not assert an
+exact frame count for MP3.
+
+**Host conversion.** The SDL monitor runs at 48 kHz. A local control
+split the 174848 decoded frames into 4096-byte pieces and converted
+each separately through SDL's WAV loader. The result was 190215 frames,
+96 below the nearest whole-frame duration. The monitor now carries
+the interpolation phase and both channel values between blocks. It
+outputs floor(N x 160 / 147) stereo frames for N consecutive 44.1 kHz
+input frames. It resets on standby, a dropped block or 48 kHz input.
+This is simple linear interpolation for monitoring.
+
+In the repeat with the original CE decoder the SDL sound buffers contained
+190310 frames with zero reported drops. Both channels had 997 rising
+zero crossings in each of two one-second windows starting 0.5 and 1.5
+seconds into the converted stream. The measurement used the sound
+buffers before the dummy device mixed them.
+
+#### LG player comparison
+
+**Observed.** A separate services run used the same generated clip as the
+only file on a 64 MiB FAT32 stick, a fresh private internal card,
+`--micom boot-poll` and the guest PCM sink. No PC preview was active. A
+press at (395, 179) at refresh 490 and release at 497 targeted Media.
+A local probe matched the executing bytes to the relevant 9.1.3 PE at
+each instruction address. The ticks in this table are specific to this
+run.
+
+| Tick | Evidence |
+|---:|---|
+| 164545 | MgrUSB.exe returned S_OK at 0x1201c from the graph RenderFile call at 0x12014. Execution reached 0x12064. |
+| 164651 | At 0x1c90c, S4 was 1. The branch to 0x1c9bc skipped the call at 0x1c95c. |
+| 164671 | The alternate call at 0x1ca90 reached 0x1c5d8. |
+| 164690 | MgrUSB reached its play-success diagnostic at 0x1cb14. |
+| 167299 | The indexing-complete path at 0x1f324 ran. |
+| 182094 | MicomManager.exe selected the USB audio route at 0x11748. |
+| 182095..182465 | The send at 0x11814 returned zero at 0x1181c after timeouts. |
+
+The trace did not reach the Run wrapper at 0x114a0 or its COM call
+at 0x11504. Other static calls at 0x1cf80 and 0x20540 were not seen.
+The guest produced zero PCM buffers through refresh 3200.
+
+**No touch control.** With and without the Media tap, the first call
+to 0x1c750 already ran at tick 155527, before refresh 450. The return
+address 0x1ddbc points back to the wrapper at 0x1ddb4. The fourth argument
+is saved in S4 at 0x1c780. In the untouched run, RenderFile returned
+success at tick 164477 and S4 was again 1 at 0x1c90c (tick 164583).
+The same branch skipped Run.
+
+**Caller check.** A repeat with the Media tap identified the earlier
+caller. At tick 155527 the word checked at 0x131d4 was zero. The
+instruction at 0x131f8 sets A3 to the constant 1. A3 was 1 at the call
+at 0x13204, and the wrapper at 0x1dda4 saw return address 0x1320c.
+It forwarded this value of A3 to 0x1c750. The function returned 1 at
+0x1320c at tick 164702 despite skipping Run. This preparation started
+before the tap. The other call site at 0x2153c did not initiate it.
+
+**Route control.** One local experiment supplied a synthetic transport ACK
+only for the USB audio route command observed between 0x11748 and
+0x1181c (manager 5, group 1, command 0, two payload bytes). The return
+at 0x1181c changed to 1 at tick 182099. There was still no Run or PCM
+through refresh 3200. This test ACK is absent from the shipped model.
+The authentication dialog remained unanswered in all LG runs.
+
+**Interpretation.** File preparation and the play-success diagnostic
+alone are insufficient evidence of playback. The later route timeout
+cannot explain the earlier branch. An ACK alone did not start playback.
+Further source state changes or a later user action may be needed.
 
 ### Two high-speed sticks in Explorer
 
@@ -796,7 +946,7 @@ covers the first rendered menu only.
 This demonstrates one sufficient path on the virtual board. Whether a real
 MICOM would send this status after this poll, which other conditions can
 start AppMain, and which subsequent messages are required for normal use
-remain unknown. Bluetooth, GPS, tuner and guest audio are unverified.
+remain unknown. Bluetooth transport, GPS, tuner and LG playback are unverified.
 
 #### Authentication key prompt
 
@@ -1155,7 +1305,8 @@ hardware. The short `boot` and `bench` traces still stop at OEMInit with
   and [USB bulk-only mass storage](https://www.usb.org/sites/default/files/usbmassbulk_10.pdf).
   Timing is synthetic. The optional LG profile models synthetic MICOM input
   and a volatile settings area. Physical flash, 3D acceleration, GPS, tuner,
-  Bluetooth transport and audio hardware are outside this model.
+  Bluetooth transport and the external audio codec are outside this model.
+  The optional [guest monitor](#guest-i2s-audio) follows PSC2 TX DMA.
 
 ### Navigation startup observation
 

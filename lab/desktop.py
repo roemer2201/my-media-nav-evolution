@@ -9,6 +9,7 @@ import unicorn as uc
 from unicorn.mips_const import UC_MIPS_REG_ENDING, UC_MIPS_REG_V0
 
 from board import StartupBoard
+import i2s
 from mmc import MMC, SD, TX, RX
 from startup import StartupFiles
 from uart import IRQ as UART_IRQ, IRQ3, NO_INTERRUPT, UART0, UART3, Transmitter
@@ -84,6 +85,7 @@ class DesktopBoard(StartupBoard):
         self.launcher = profile == "launcher" or self.services
         self.rom = LAUNCHER_ENTRIES if self.launcher else EXPLORER_ENTRIES
         self.applications = {}
+        self.audio = None
         self.view = view
         self.entries = set()
         self.buttons = deque()
@@ -222,12 +224,19 @@ class DesktopBoard(StartupBoard):
         write = access == uc.UC_MEM_WRITE
         if EHCI <= addr < EHCI + 8192:
             self.usb.access(cpu, addr, write, value)
+        elif self.audio and i2s.TX <= addr < i2s.TX + 256:
+            self.audio.access(cpu, addr, write, value)
         elif self.mmc and (SD <= addr < SD + 4096 or TX <= addr < RX + 256):
             self.mmc.access(cpu, addr, write, value)
         elif not write:
             if addr == 0x10600018:
                 # The SD slot has no card. GO produces a response timeout.
                 write32(cpu, addr, 0x20000 if read32(cpu, addr + 8) & 1 else 0)
+            elif self.audio and addr == i2s.PSC + 0x14:
+                # The CE rate switch waits for DR, then SR to fall and rise.
+                serial = read32(cpu, i2s.PSC + 4) == 3
+                device = serial and bool(read32(cpu, i2s.PSC + 8) & (1 << 26))
+                write32(cpu, addr, 0x1200 | int(serial) | (int(device) << 1))
             elif addr in (0x10a02014, 0x10a00014):
                 write32(cpu, addr, 0x1203)  # PSC ready, empty FIFOs
             elif 0x14002000 <= addr < 0x14003000 and addr & 255 == 0x14:
@@ -288,12 +297,16 @@ class DesktopBoard(StartupBoard):
                 self.irq = 90
             else:
                 self.irq = self.mmc.interrupt(cpu, self.enabled_irqs) if self.mmc else 84
+                if self.irq == 84 and self.audio and self.audio.ready(cpu, self.enabled_irqs):
+                    self.irq = 75
                 if self.irq == 84 and serial:
                     self.irq = UART_IRQ
                 elif self.irq == 84 and auxiliary and self.ticks & 1:
                     self.irq = IRQ3
                 if clock and self.irq == self.previous_irq:
                     self.irq = 84
+            if self.irq == 84 and self.audio:
+                self.audio.tick(cpu)
             if self.irq == UART_IRQ:
                 self.serial_wait = 0
             if self.irq == IRQ3:
@@ -372,6 +385,8 @@ class DesktopBoard(StartupBoard):
                 "explorer_taskbar": self.taskbar, "com2": self.com2.report()}
         if self.mmc:
             info["storage"] = self.mmc.report()
+        if self.audio:
+            info["guest_audio"] = self.audio.report()
         if self.files:
             info["file_opens"] = list(self.files.results.values())
         if self.micom:

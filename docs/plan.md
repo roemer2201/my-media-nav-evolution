@@ -154,6 +154,18 @@ DMA completion now preserves command ready until acknowledged. The lost
 status bit was reproduced in a synthetic transfer only. Compare the model
 with hardware timing if a passive trace becomes available.
 
+## Guest audio (2026-12-30)
+
+The optional [I2S monitor](lab.md#guest-i2s-audio) received a 48 kHz
+waveOut test and a 44.1 kHz MP3 decoded by CE DirectShow from USB on
+9.1.3. Both passed with the SDL dummy output. The 44.1 kHz conversion
+now keeps its fractional position between DMA buffers. Check physical speakers
+and continuity on a host with audio. The [LG player](lab.md#lg-player-comparison)
+prepared the file and completed indexing. The first call from 0x13204
+passes a constant that skips Run, before the Media tap. A local USB
+route ACK alone did not start playback. Trace the subsequent requests
+to start playback before extending the MICOM model.
+
 ## Lab update (2026-12-28)
 
 The guest TLB refill handler now services the mapped store after OEMInit.
