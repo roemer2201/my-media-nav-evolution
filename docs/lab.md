@@ -279,6 +279,60 @@ alone are insufficient evidence of playback. The later route timeout
 cannot explain the earlier branch. An ACK alone did not start playback.
 Further source state changes or a later user action may be needed.
 
+#### Missing virtual resume
+
+**Observed on 9.1.3.** Repeat the Media comparison above with the
+generated MP3, `boot-poll` and the PCM sink. Match executing code to
+the PE before attributing each PC. At tick 164671 the earlier branch
+with S4=1 had taken the preparation path. At 0x1ca70 the saved state
+was zero. At 0x1ca84 the current state was 1. The store at 0x1ca88
+copied it to the play-control object's +0x18c8 (manager +0x18d0) and
+0x1ca90 called 0x1c5d8 with A1=1. This is a virtual pause, preserving
+the previous play state. Global +0x1c was 1 at 0x1caa4.
+
+| Tick | Event |
+|---:|---|
+| 179683 | MgrUSB 0x21010 received command 0x7b from AppMain. |
+| 180923 | Command 0x7a arrived. Its payload was 1 at 0x217f8 in a matching repeat. The branch skipped 0x2184c. |
+| 181839 | AppMain 0xce2e8 called CmnDll IpcSendMsg with sender 0x15, destination 5, command 0x6e. |
+| 181850 | MgrUSB 0x21010 received 0x6e. Its handler at 0x215d8 posts internal 0x6d. |
+| 181852 | The internal dispatcher at 0x21a2c received 0x6d (virtual pause). |
+
+The AppMain sender for **virtual resume** at 0xce370 did not run.
+Through tick 248192 (refresh 3200) there was no incoming 0x6f, internal
+0x6e, 0x11504 call or PCM. The same number has different meanings in
+the two dispatchers. A new play status (0x6c) was also absent.
+
+**Isolated positive test.** With `MEDIANAV_LAB_TEST_IMAGE` pointing
+to the Storage Card directory, `make -C lab check` also runs
+`test_player_resume.py`. It loads a separate hash-checked MgrUSB.exe
+and models the global object, registry, IPC queue, graph, timers, logging
+and selected helpers. It never sends a message to live LG software.
+
+1. With global +0x18 zero and +0x34 nonzero, AppMain command 0x6f at
+   0x21010 selects 0x215f8. Replay the emitted internal 0x6e at 0x21a2c.
+2. At 0x22478 the fast-play query must return zero. The call at 0x224d4
+   reaches 0x1dd18 and 0x1d244. The saved state at 0x1d258 must equal 1.
+3. The call at 0x1d290 enters 0x1ce90. The lookup at 0x1cf1c checks
+   `HKLM\LGE\SystemStatus\USB\MassStorage` value `Inserted`.
+   With this set, 0x1cf80 invokes 0x114a0. A non-null control at +4
+   and graph state other than 2 at +0x24 let 0x11504 call vtable slot
+   +0x1c. The test records the call to a stand-in Run and stops upon
+   wrapper return. It does not decode audio.
+
+The observed pause command and separate controls with readiness cleared,
+fast status set, no saved play state, device absent or control missing
+did not call Run. Other routes exist. A 0x6c request for play can take
+0x214e8 when current state differs from 1, saved state is zero and
+global +0x1c is set. Timer 1007 can reach 0x20540 if saved state is zero.
+Neither explains a resume while the saved state remains 1.
+
+**Open.** AppMain 0xce300 tests object +8 for 1 at 0xce318 and global
++0x21cc for zero at 0xce32c. The direct callers at 0xce0f4 and 0xd3308
+were also absent in the trace. The missing message and a sufficient
+isolated path are known. The UI transition that would issue it and
+successful live playback remain unproven. No prompt was answered.
+
 ### Two high-speed sticks in Explorer
 
 The desktop profile can connect the same media through a virtual two-port
