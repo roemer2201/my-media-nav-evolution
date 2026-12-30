@@ -1,8 +1,8 @@
 """CE scanout, mouse input and independent PC audio controls."""
 
 import io
+import struct
 import time
-import wave
 
 from display import SIZE, pg
 from media import SECTOR
@@ -23,6 +23,38 @@ def surface(pixels):
     return frame
 
 
+class MonitorRate:
+    """Resample the two CE stereo S16LE rates to 48 kHz across DMA boundaries."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.previous = None
+        self.phase = 147
+
+    def convert(self, rate, data):
+        if rate not in (44100, 48000) or len(data) % 4:
+            raise ValueError("expected 44.1 or 48 kHz stereo PCM16")
+        if rate == 48000:
+            self.reset()
+            return data
+        # Each input interval spans 160 units. Output samples are 147
+        # units apart. Extend the first sample backwards for one interval.
+        out = bytearray()
+        phase = self.phase
+        for left, right in struct.iter_unpack("<hh", data):
+            a, b = self.previous or (left, right)
+            while phase <= 160:
+                out.extend(struct.pack("<hh", a + ((left - a) * phase + 80) // 160,
+                                       b + ((right - b) * phase + 80) // 160))
+                phase += 147
+            phase -= 160
+            self.previous = left, right
+        self.phase = phase
+        return bytes(out)
+
+
 class Window:
     """Front-panel actions affect the host monitor, never the physical MICOM."""
 
@@ -37,6 +69,7 @@ class Window:
         self.fonts = {size: pg.font.Font(None, size) for size in (18, 21, 26, 34, 84)}
         self.disk = disk
         self.speaker = None
+        self.resampler = MonitorRate()
         self.audio_drops = 0
         self.pressed = self.standby = self.muted = False
         self.previous = self.clock = None
@@ -66,21 +99,14 @@ class Window:
         while self.speaker.get_queue() is not None:
             if time.monotonic() >= deadline:
                 self.audio_drops += 1
+                self.resampler.reset()
                 return
             time.sleep(0.001)
-        if rate == 48000:
-            sound = pg.mixer.Sound(buffer=data)
-        else:
-            # Let SDL convert the source rate using an in-memory WAV header.
-            stream = io.BytesIO()
-            with wave.open(stream, "wb") as wav:
-                wav.setparams((2, 2, rate, 0, "NONE", "not compressed"))
-                wav.writeframes(data)
-            stream.seek(0)
-            sound = pg.mixer.Sound(file=stream)
+        sound = pg.mixer.Sound(buffer=self.resampler.convert(rate, data))
         self.speaker.queue(sound)
-        if self.message == "CE audio ready":
-            self.message = f"CE PCM {rate} Hz"
+        label = f"CE PCM {rate} Hz"
+        if self.message != label:
+            self.message = label
             self.draw_controls()
 
     def splash(self):
@@ -151,6 +177,7 @@ class Window:
             if self.speaker:
                 if self.standby:
                     self.speaker.stop()
+                    self.resampler.reset()
             elif pg.mixer.get_init():
                 if self.standby:
                     pg.mixer.music.pause()

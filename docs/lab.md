@@ -213,6 +213,21 @@ produced about 3.965 seconds of samples, with 173 non-silent buffers.
 The test allows for lead-in and trailing padding. It does not assert an
 exact frame count for MP3.
 
+**Host conversion.** The SDL monitor runs at 48 kHz. A local control
+split the 174848 decoded frames into 4096-byte pieces and converted
+each separately through SDL's WAV loader. The result was 190215 frames,
+96 below the nearest whole-frame duration. The monitor now carries
+the interpolation phase and both channel values between blocks. It
+outputs floor(N x 160 / 147) stereo frames for N consecutive 44.1 kHz
+input frames. It resets on standby, a dropped block or 48 kHz input.
+This is simple linear interpolation for monitoring.
+
+In the repeat with the original CE decoder the SDL sound buffers contained
+190310 frames with zero reported drops. Both channels had 997 rising
+zero crossings in each of two one-second windows starting 0.5 and 1.5
+seconds into the converted stream. The measurement used the sound
+buffers before the dummy device mixed them.
+
 #### LG player comparison
 
 **Observed.** A separate services run used the same generated clip as the
@@ -242,8 +257,15 @@ to 0x1c750 already ran at tick 155527, before refresh 450. The return
 address 0x1ddbc points back to the wrapper at 0x1ddb4. The fourth argument
 is saved in S4 at 0x1c780. In the untouched run, RenderFile returned
 success at tick 164477 and S4 was again 1 at 0x1c90c (tick 164583).
-The same branch skipped Run. The trace did not distinguish the two
-callers of the wrapper at 0x13204 and 0x2153c.
+The same branch skipped Run.
+
+**Caller check.** A repeat with the Media tap identified the earlier
+caller. At tick 155527 the word checked at 0x131d4 was zero. The
+instruction at 0x131f8 sets A3 to the constant 1. A3 was 1 at the call
+at 0x13204, and the wrapper at 0x1dda4 saw return address 0x1320c.
+It forwarded this value of A3 to 0x1c750. The function returned 1 at
+0x1320c at tick 164702 despite skipping Run. This preparation started
+before the tap. The other call site at 0x2153c did not initiate it.
 
 **Route control.** One local experiment supplied a synthetic transport ACK
 only for the USB audio route command observed between 0x11748 and

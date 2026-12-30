@@ -16,7 +16,7 @@ from desktop import DesktopBoard, GPIC
 from i2s import FIFO, FLAG, Output, PSC, TX
 from mmc import INTEN, INTSTAT
 from usb import read32, write32
-from window import Window, pg
+from window import MonitorRate, Window, pg
 
 
 class AudioTests(unittest.TestCase):
@@ -163,6 +163,33 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(speaker.queue.call_count, 2)
             finally:
                 window.close()
+
+    def test_resampling_is_independent_of_dma_boundaries(self):
+        raw = b"".join(struct.pack("<hh", i - 22050, 22050 - i) for i in range(44100))
+        whole = MonitorRate().convert(44100, raw)
+        self.assertEqual(len(whole), 48000 * 4)
+        self.assertEqual(whole[:4], raw[:4])
+        self.assertEqual(whole[-4:], raw[-4:])
+        for size in (4, 2944, 4096):
+            converter = MonitorRate()
+            parts = [converter.convert(44100, raw[i:i+size]) for i in range(0, len(raw), size)]
+            self.assertEqual(b"".join(parts), whole)
+        # 147 input frames align exactly with 160 output frames.
+        self.assertEqual(whole[159*4:160*4], raw[146*4:147*4])
+        self.assertEqual(struct.unpack_from("<hh", whole, 4), (-22049, 22049))
+
+    def test_conversion_interpolates_stereo_and_resets_on_rate_change(self):
+        converter = MonitorRate()
+        first = struct.pack("<hh", -8000, 8000)
+        second = struct.pack("<hh", 8000, -8000)
+        self.assertEqual(converter.convert(44100, first), first)
+        self.assertEqual(converter.convert(44100, second), struct.pack("<hh", 5400, -5400))
+        self.assertIs(converter.convert(48000, first), first)
+        self.assertEqual(converter.convert(44100, second), second)
+        with self.assertRaises(ValueError):
+            converter.convert(32000, first)
+        with self.assertRaises(ValueError):
+            converter.convert(48000, first[:-1])
 
     def test_real_sdl_dummy_sink(self):
         w = Window(None)
