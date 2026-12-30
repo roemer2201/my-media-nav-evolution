@@ -110,6 +110,25 @@ class BusTests(unittest.TestCase):
         self.assertIs(self.hub.addresses[6], self.hub.children[1])
         self.assertFalse(self.host.stick.configured)
 
+    def test_root_port_reset_abandons_an_open_command(self):
+        # The guest stops after sending a read and resets the port to recover.
+        read = struct.pack(">BBIxHB", 0x28, 0, 1, 1, 0)
+        cbw = struct.pack("<4sIIBBB16s", b"USBC", 1, 512, 128, 0, len(read), read)
+        for disk in (Mock(sectors=16), (Mock(sectors=16),)):
+            with self.subTest(hub=isinstance(disk, tuple)):
+                host = Host(self.cpu, disk)
+                stick = host.stick
+                stick.disk.read.return_value = b"A" * 512
+                stick.setup(struct.pack("<BBHHH", 0, 9, 1, 0, 0))
+                stick.transfer(2, 0, cbw, 31)
+                with self.assertRaisesRegex(ValueError, "bulk-only"):
+                    stick.transfer(2, 0, cbw, 31)
+                host.access(self.cpu, EHCI + 0x64, True, 0x1101)
+                self.assertFalse(stick.configured)
+                stick.transfer(2, 0, cbw, 31)
+                self.assertEqual(stick.transfer(1, 1, b"", 512), b"A" * 512)
+                self.assertEqual(stick.sectors_read, 2)
+
     def test_periodic_interrupt_nak_and_async_progress(self):
         cpu, host = self.cpu, self.host
         for offset, value in ((0x64, 0x1101), (0x64, 0x1001), (0x20, 0x31),

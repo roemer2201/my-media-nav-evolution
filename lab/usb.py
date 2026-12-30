@@ -210,8 +210,7 @@ class Host:
             elif reg == 0x64 and self.stick:
                 self.port &= ~(value & 2)
                 if value & 0x100:
-                    if self.hub:
-                        self.hub.reset()
+                    (self.hub or self.stick).reset()
                     self.port = 0x1101
                 elif self.port & 0x100:
                     self.port = 0x1005

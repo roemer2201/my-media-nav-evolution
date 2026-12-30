@@ -2,7 +2,7 @@
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
 Version: 1.7.0 (2026-12-30)
-1.7.0: Connect one or two high-speed disks via an optional desktop hub.
+1.7.0: Add optional USB hub, CE audio and Bluetooth timing experiments.
 1.6.1: Validate USB against the same boot modes as the LG display.
 1.6.0: Extend optional LG home experiments in the services profile.
 1.5.1: Validate synthetic profile defaults before opening any output files.
@@ -125,10 +125,11 @@ def run(parser, args):
                 capture = nullcontext()
             second = open_disk(args.usb_second, progress=progress) if args.usb_second else nullcontext()
             with capture as stream, second as extra:
-                media = (disk, extra) if extra is not None else (disk,) if hub else disk
                 view = Window(disk) if interactive else None
+                if hub:
+                    disk = (disk,) if extra is None else (disk, extra)
                 try:
-                    result = boot(nk, cmd, args.verbose, disk=media, storage=storage,
+                    result = boot(nk, cmd, args.verbose, disk=disk, storage=storage,
                                   view=view, capture=frames.append if args.output else None,
                                   micom=args.micom, capture_com2=stream)
                 finally:
