@@ -89,6 +89,8 @@ def run(parser, args):
     if cmd in ("build", "storage") and args.output is None:
         parser.error(f"{cmd} requires --output")
     home = cmd == "services" and args.micom in BOOT_MODES
+    if args.nav_menu and not (home and args.window):
+        parser.error("--nav-menu requires services --micom boot or boot-poll --window")
     if args.guest_audio and (args.output or not (cmd == "desktop" or home and args.window)):
         parser.error("--guest-audio requires the desktop window or services --micom boot/boot-poll --window")
     if args.window and (not home or args.output):
@@ -127,7 +129,11 @@ def run(parser, args):
                 capture = nullcontext()
             second = open_disk(args.usb_second, progress=progress) if args.usb_second else nullcontext()
             with capture as stream, second as extra:
-                view = Window(disk) if interactive else None
+                if args.nav_menu:
+                    from navmenu import NavWindow
+                    view = NavWindow(disk)
+                else:
+                    view = Window(disk) if interactive else None
                 if hub:
                     disk = (disk,) if extra is None else (disk, extra)
                 try:
@@ -137,6 +143,8 @@ def run(parser, args):
                                   view=view, capture=frames.append if args.output else None,
                                   micom=args.micom, capture_com2=stream,
                                   audio=view.pcm if args.guest_audio else None)
+                    if args.nav_menu and view.saved is not None:
+                        result["lab_snapshot"] = view.saved
                     if args.guest_audio:
                         result["guest_audio"]["host_dropped_buffers"] = view.audio_drops
                 finally:
@@ -220,6 +228,9 @@ def main():
                         help="MEDIANAV_LAB_USB_SECOND: second FAT32 image or data ISO (implies hub)")
     parser.add_argument("--window", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_WINDOW") == "1",
                         help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot or boot-poll)")
+    parser.add_argument("--nav-menu", action=argparse.BooleanOptionalAction,
+                        default=env("MEDIANAV_LAB_NAV_MENU") == "1",
+                        help="MEDIANAV_LAB_NAV_MENU=1: open lab apps from Nav on the LG home screen (--window)")
     parser.add_argument("--guest-audio", action=argparse.BooleanOptionalAction,
                         default=env("MEDIANAV_LAB_GUEST_AUDIO") == "1",
                         help="MEDIANAV_LAB_GUEST_AUDIO=1: monitor CE I2S instead of PC preview (window only)")

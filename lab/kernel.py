@@ -150,6 +150,8 @@ class Kernel:
             board = DesktopBoard(cpu, stop, disk, view, storage, profile=target)
             if audio is not None:
                 board.audio = Output(audio)
+            if hasattr(view, "bind_report"):
+                view.bind_report(board.report)
             board.com2.capture = capture_com2
             if micom is not None:
                 board.enable_micom(cpu, micom)

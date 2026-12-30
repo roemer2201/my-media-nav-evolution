@@ -166,6 +166,13 @@ passes a constant that skips Run, before the Media tap. A local USB
 route ACK alone did not start playback. Trace the subsequent requests
 to start playback before extending the MICOM model.
 
+## Optional Nav menu (2026-12-30)
+
+The [lab window menu](lab.md#optional-nav-menu) preserves navigation,
+runs Farbjagd separately and reports selected counters from the paused
+board. The original warning appeared after choosing Navigation. A device
+launcher, physical inventory and a working map are outside this result.
+
 ## Lab update (2026-12-28)
 
 The guest TLB refill handler now services the mapped store after OEMInit.
