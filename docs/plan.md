@@ -57,6 +57,15 @@ request in the 9.1.3 USB stack. The builder is in USBware.dll. The test
 stops there. Model hub and port state, periodic EHCI transfers and device
 address routing before attempting multiple devices.
 
+## Bluetooth control and audio timing (2026-12-30)
+
+The [command experiment](lab.md#bluetooth-command-timing) reached the same
+AVRCP enqueue points on the original, BT5 and the in-memory BT3 variant.
+At 48 kHz, BT3 ran dry during a simulated 350 ms gap. BT5 survived that
+gap but ran dry at 600 ms. Follow asynchronous playback notifications
+through to WinPlay stop or drain before predicting audible pause latency.
+An LG touch and a phone round trip remain outside this isolated test.
+
 ## ISO conversion (2026-12-29)
 
 The [USB window startup](lab.md#usb-media-and-sound) now reports progress

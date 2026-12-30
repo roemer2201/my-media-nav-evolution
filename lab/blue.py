@@ -7,6 +7,7 @@ from collections import deque
 from guest import Guest, RW
 from patch_blue import OFFSET, ORIG_SHA256, PREIMAGE
 
+BT3_SHA256 = "d88ce46cf5b890e153d57c61e00955fac9e967d33bfae84d1513afe87e3c8a6d"
 BT5_SHA256 = "2f294959ce4b7360fcf5828b646c81b4d9d6642da3381c14b07936cce68f1ac2"
 WAVE_API = {4: "EnterCriticalSection", 5: "LeaveCriticalSection", 545: "NKDbgPrintfW",
             861: "GetMessageW", 1044: "memcpy", 387: "waveOutWrite",
@@ -19,7 +20,7 @@ class Player(Guest):
     """Single-threaded filter chain, open handle and 25 prepared header slots."""
 
     def __init__(self, data):
-        if hashlib.sha256(data).hexdigest() not in (ORIG_SHA256, BT5_SHA256):
+        if hashlib.sha256(data).hexdigest() not in (ORIG_SHA256, BT5_SHA256, BT3_SHA256):
             raise ValueError("unsupported Blue.exe SHA-256")
         super().__init__(data)
         self.queue = deque()
@@ -92,8 +93,8 @@ class Player(Guest):
             raise ValueError("guest and simulated wave queue disagree")
 
 
-def players(data):
-    """Prepare both known builds in independent guest address spaces."""
+def players(data, *, factory=Player, thresholds=(11, 5)):
+    """Prepare pinned variants of the verified original in independent guest address spaces."""
     original = bytearray(data)
     if len(original) <= OFFSET or original[OFFSET] not in (5, 11):
         raise ValueError("expected original 9.1.3 or BT5 Blue.exe")
@@ -101,9 +102,9 @@ def players(data):
     if hashlib.sha256(original).hexdigest() != ORIG_SHA256:
         raise ValueError("unknown Blue.exe SHA-256")
     pair = {}
-    for threshold in (11, 5):
+    for threshold in thresholds:
         original[OFFSET] = threshold
-        pair[threshold] = Player(bytes(original))
+        pair[threshold] = factory(bytes(original))
     return pair
 
 

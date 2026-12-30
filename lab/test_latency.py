@@ -1,0 +1,162 @@
+"""Offline pass-through and virtual time tests, plus an opt-in 9.1.3 run."""
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
+from latency import Control, FRAMES, HEAP, Peer, check_toggle, measure, request, trial
+
+
+class Stub:
+    """Independent queue oracle with a three-block water mark."""
+    def __init__(self):
+        self.queue = []
+        self.events = []
+        self.playing = False
+
+    def dispatch(self, command):
+        handler, operation = {"play": (0x2084c, 68), "pause": (0x1efbc, 70),
+                              "next": (0x1f1bc, 75), "previous": (0x1f224, 76)}[command]
+        self.sites = {handler: 4, 0x1ed00: 12}
+        self.timers = []
+        return [(operation, 21)]
+
+    def submit(self, n):
+        if n != 20484:
+            raise ValueError("wrong PCM size")
+        self.queue.append(n)
+        if len(self.queue) >= 3:
+            self.playing = True
+
+    def complete(self):
+        self.queue.pop(0)
+        self.playing = bool(self.queue)
+
+
+class ModelTests(unittest.TestCase):
+    def test_equal_deadline_keeps_audio_and_gap_recovers(self):
+        p = Peer(Stub(), 48000, 0)
+        with self.assertRaises(ValueError):
+            p.feed(1)
+        p.accept(68)
+        p.feed(8)
+        self.assertEqual(p.starts, [3 * 5121])
+        self.assertEqual(len(p.player.queue), 3)
+        p.feed(1, 350)
+        self.assertEqual(p.empty, [11 * 5121])
+        self.assertFalse(p.player.playing)
+        p.feed(2)
+        self.assertEqual(p.starts[-1], 11 * 5121 + 16800)
+        p.accept(70)
+        p.advance(p.now + 3 * FRAMES)
+        self.assertFalse(p.player.playing)
+
+    def test_regular_track_queue_pause_and_restart(self):
+        r = trial(Stub(), 3, 48000, 100, 0)
+        self.assertAlmostEqual(r["model_start_ms"], 420.0625, places=2)
+        self.assertFalse(r["model_underruns_ms"])
+        self.assertFalse(r["model_restarts_ms"])
+        self.assertEqual(r["pending_after_pause"], 3)
+        self.assertAlmostEqual(r["model_pause_to_empty_ms"], 320.0625, places=2)
+        for key, index in (("next", 1), ("previous", 0)):
+            e = r["commands"][key]
+            self.assertEqual(e["model_track"], index)
+            self.assertAlmostEqual(e["model_first_block_ms"] - e["model_input_ms"], 320.0625, places=2)
+        e = r["commands"]["resume"]
+        self.assertAlmostEqual(e["model_first_block_ms"] - e["model_input_ms"], 420.0625, places=2)
+
+    def test_reject_early_start_and_incomplete_request(self):
+        with self.assertRaisesRegex(ValueError, "startup"):
+            trial(Stub(), 5, 48000, 0, 0)
+        for sent in ([], [(68, 20)], [(70, 20)] * 2, [(70, 9)]):
+            p = Stub()
+            p.dispatch("pause")
+            p.dispatch = lambda cmd: sent
+            with self.assertRaises(ValueError):
+                request(p, "pause")
+        p = Stub()
+        dispatch = p.dispatch
+
+        def sync_stop(cmd):
+            p.events.append(("waveOutReset", 0))
+            return dispatch(cmd)
+
+        p.dispatch = sync_stop
+        with self.assertRaisesRegex(ValueError, "synchronously"):
+            request(p, "pause")
+
+    def test_real_packet_decoder_checks_kind_operation_state_and_queue(self):
+        p = Control.__new__(Control)
+        p.steps, p.sent, p.cursor = 77, [], HEAP + 16
+        p.cpu = Mock()
+        p.arg = [0, 0x11b, HEAP].__getitem__
+        p.word = lambda ptr: 0x202
+        p.cpu.mem_read.return_value = b"\x46\x02"
+        p.api("lab", "enqueue")
+        p.cpu.mem_read.assert_called_once_with(HEAP + 5, 2)
+        self.assertEqual(p.sent, [(70, 77)])
+        p.cpu.mem_read.return_value = b"\x44\0"
+        with self.assertRaisesRegex(ValueError, "state"):
+            p.api("lab", "enqueue")
+        p.word = lambda ptr: 0
+        with self.assertRaisesRegex(ValueError, "primitive"):
+            p.api("lab", "enqueue")
+        p.arg = [0, 0, HEAP].__getitem__
+        with self.assertRaisesRegex(ValueError, "queue"):
+            p.api("lab", "enqueue")
+
+    def test_stop_requires_reset_before_pause(self):
+        p = Control.__new__(Control)
+        p.queue = []
+        p.events = []
+        for events in ([], [("waveOutPause", 0), ("waveOutReset", 0)],
+                       [("waveOutReset", 0), ("waveOutPause", 0)]):
+            p.invoke = lambda *a: p.events.extend(events) or 1
+            with patch.object(Control, "playing", False):
+                if events and events[0][0] == "waveOutReset":
+                    p.stop_output()
+                else:
+                    with self.assertRaises(ValueError):
+                        p.stop_output()
+
+    def test_second_pause_toggle(self):
+        with self.assertRaisesRegex(ValueError, "toggle"):
+            check_toggle(Stub())
+        p = Stub()
+        original = p.dispatch
+        messages = []
+
+        def toggle(command):
+            messages.append(command)
+            return original("play" if messages == ["play", "pause", "pause"] else command)
+
+        p.dispatch = toggle
+        check_toggle(p)
+        self.assertEqual(messages, ["play", "pause", "pause"])
+
+    def test_input_bounds(self):
+        for args in ((8000, 0, 0), (44100, -1, 0), (44100, 101, 0), (48000, 0, 5001)):
+            with self.assertRaisesRegex(ValueError, "expected 44100"):
+                measure(b"", *args)
+        with self.assertRaisesRegex(ValueError, "Blue.exe"):
+            measure(b"")
+
+    @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_IMAGE"), "optional local firmware")
+    def test_firmware(self):
+        from main import firmware_files
+        data, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("System/Blue.exe",))
+        results = measure(data)["variants"]
+        for n in (11, 5, 3):
+            r = results[f"BT{n}"]
+            regular = r["gap_0_ms"]
+            self.assertEqual(regular["pending_after_pause"], n)
+            self.assertAlmostEqual(regular["model_start_ms"], n * 5121 / 48, places=2)
+            self.assertEqual(len(r["gap_350_ms"]["model_underruns_ms"]), int(n == 3))
+            self.assertEqual(r["independent_stop"], [("waveOutReset", 14), ("waveOutPause", 14)])
+            self.assertEqual(regular["commands"]["play"]["timer_requests_ms"], [(12, 3000)])
+            for name in ("play", "pause", "next", "previous"):
+                self.assertEqual(regular["commands"][name]["enqueue_step"],
+                                 results["BT11"]["gap_0_ms"]["commands"][name]["enqueue_step"])

@@ -912,3 +912,68 @@ It repeats this cycle to wrap the 25-slot ring. In both cycles the original
 issued waveOutRestart at 11 pending buffers and BT5 at 5. Both issued
 waveOutPause at zero. This confirms the branch behavior under the stated
 conditions. Real latency, dropouts, update safety and rollback remain untested.
+
+### Bluetooth command timing
+
+Use the verified original 9.1.3 or BT5 file. The default `blue` comparison
+above is unchanged. The separate timing test also derives BT3 in private
+memory and checks its SHA-256. No patched file or trace is written.
+
+```sh
+make -C lab setup
+lab/.venv/bin/python -I lab/main.py blue-timing \
+  --input "${ROOT}/Storage Card/System/Blue.exe" --rate 48000 --peer-ms 0 --gap-ms 350
+```
+
+The rate can be 44100 or 48000 Hz. The peer delay is 0 to 100 ms and the
+extra gap after block 16 is 0 to 5000 ms. The environment equivalents are
+`MEDIANAV_LAB_RATE`, `MEDIANAV_LAB_PEER_MS` and `MEDIANAV_LAB_GAP_MS`.
+Every run includes a regular stream. Use `--gap-ms 600` for a longer stall.
+
+**Observed with the local 9.1.3 executable.** The input is an internal
+message at Blue.exe 0x2f2b0, read at 0x2f2c8. An initialized, connected
+session is supplied. The actual MIPS dispatch selects these branches.
+
+| Input | Message | Dispatch call | Handler | Operation | Steps to queue |
+|---|---|---|---|---|---:|
+| Play | 0x1070502 | 0x2f348 via 0x20a60 | 0x2084c | 0x44 | 391 |
+| Next | 0x1070301 | 0x2f368 | 0x1f1bc | 0x4b | 119 |
+| Previous | 0x1070401 | 0x2f358 | 0x1f224 | 0x4c | 98 |
+| Pause after play | 0x1070201 | 0x2f4fc | 0x1efbc | 0x46 | 172 |
+
+The handler at 0x1efbc checks state at 0x1f0e8. Repeating the same message
+after pause produced play (0x1f118) instead of pause (0x1f138). The request
+builder at 0x1ed00 checks link state and writes primitive 0x202, the operation
+at offset 5 and state 2 at offset 6 (0x1ed48..0x1ed7c). The call at 0x78e28
+submits class 0x11b. The test substitutes allocation and the scheduler queue
+in RAM. It counts instructions in the guest code range until this boundary,
+including the lab jump stubs. Counts depend on the fixture and execution path.
+The play path requests timer 12 for 3000 ms at 0x182d0. Enqueue occurred
+in the same invocation without waiting for timer expiry.
+
+All three builds gave the same step counts. Dispatch did not call a wave
+operation or change the live queue synchronously. Independently calling
+WinPlay stop at 0x27028 with 14 pending headers requested waveOutReset
+at 0x2705c then waveOutPause at 0x270ac. The test supplies successful
+wave calls and returns the cancelled headers through the real callback.
+This does not establish that a remote pause notification reaches that stop.
+
+**Model.** A synthetic peer consumes the queued operation, starts or stops
+supplying PCM and tags blocks with a track number. The tags measure when
+the new track reaches the front of the simulated queue. The model assumes
+an unchanged PCM stream across track switches and no flush on pause.
+It feeds 5121 frames per stereo PCM16 block at the chosen rate. Completion
+uses the actual WinPlay callback. At a tie, input arrives before completion.
+Times start at the simulated command, with zero transport time except the
+selected response delay. Instruction counts are a separate measurement.
+
+| Variant | First restart at 48 kHz, no delay | Extra gap 350 ms | Extra gap 600 ms |
+|---|---:|---|---|
+| Original | 1173.56 ms | continuous | continuous |
+| BT5 | 533.44 ms | continuous | underrun |
+| BT3 | 320.06 ms | underrun | underrun |
+
+**Open.** These are synthetic queue timings. The test has no LG touch
+latency, HCI radio, phone, SBC decoder, real speaker clock or asynchronous
+remote status callback. A faster start is consistent with the lower water
+mark. A faster command or a shorter audible pause on the car is unproven.
