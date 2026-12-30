@@ -314,7 +314,35 @@ The periodic walker advances by one frame per poll, visits interrupt
 queue heads and leaves a NAKed transfer pending. It does not reproduce
 microframe bandwidth, hotplug, isochronous transfers or split transactions
 for low- or full-speed devices. The LG services profile still takes one
-direct stick. Multiple disks there and physical hubs remain untested.
+direct stick. A local control tested two devices separately below.
+
+#### Two sticks during LG startup
+
+**Local observation, 9.1.3.** A temporary test connected the same
+two-port hub as Explorer at the normal boot-status attachment point in
+`services --micom boot-poll`. This was a laboratory control outside the
+CLI. It used a fresh internal session and no user input. Each nonempty
+FAT32 disk held one generated MP3. The executing code at the monitored
+PCs was matched to MgrUSB.exe. The observations below concern the file
+size returned at 0x19120 after the open at 0x190dc.
+
+| Port 1 | Port 2 | Sectors read, ports 1 / 2 | MgrUSB observed size | Last tick |
+|---|---|---|---|---|
+| 64783 bytes | 32600 bytes | 1152 / 1148 | 64783 once | 230784 |
+| 32600 bytes | 64783 bytes | 1215 / 1021 | 32600 once | 230816 |
+| empty | 32600 bytes | 1022 / 1148 | none | 248704 |
+
+Both devices were configured at addresses 3 and 4 in all three runs.
+In the first two, the scanner at 0x1383c, second open return at 0x1a6f4
+and indexing-complete site at 0x1f324 were each seen once. The empty
+first disk control monitored size, play and indexing completion. None
+of those sites ran. No run produced PCM.
+
+**Interpretation.** The observed file selection followed port 1. CE
+sector reads on port 2 do not prove application-level indexing. There
+was no evidence of automatic playback preparation for the second
+stick, even with no track on the first. Later selection, other file
+paths and physical hubs remain untested. Keep the LG CLI restriction.
 
 ### USB hub probe
 
