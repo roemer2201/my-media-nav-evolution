@@ -111,9 +111,12 @@ The joint regression includes touch, both MMC sources and USB, with a
 separate sustained DMA run. The [LG boot test](lab.md#optional-micom-experiment)
 connects a read-only stick when MicomManager handles boot status in
 both `boot` and `boot-poll`.
-Investigate the exfat.dll alignment error seen with a large ISO present
-at reset. Identical runs before and after the EHCI page fix ruled out
-reserved pointer bits and C_Page in this sample. With a stick attached, two Settings touch samples reached the
+The [reset control](lab.md#alignment-fault-with-the-stick-present-at-reset)
+traced the bad exfat.dll pointer to an au16550.dll decrement on memory
+reused by fsdmgr.dll. Investigate the serial context lifetime.
+[AppMain dispatched the Settings tap](lab.md#settings-message-timing).
+Release dispatch took longer with USB and overlapped display work.
+Identify the target window. With a stick attached, two samples reached the
 driver but the expected Audio Settings screen was absent at the comparison
 point. Investigate guest input readiness. Media indexing and guest audio
 remain unverified.
