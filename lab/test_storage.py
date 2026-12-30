@@ -15,6 +15,21 @@ from storage import CAPACITY, SECTOR, build_storage, open_storage, partitions
 from usb import read32, write32
 
 
+def check_unreserved(test, path):
+    """The kernel must not account the full size of a private file mapping."""
+    try:
+        if Path("/proc/sys/vm/overcommit_memory").read_text().strip() == "2":
+            test.skipTest("the kernel ignores the flag with strict overcommit")
+        areas = Path("/proc/self/smaps").read_text().split("VmFlags:")
+    except OSError as exc:
+        test.skipTest(f"cannot inspect memory mappings: {exc}")
+    flags = next((after.splitlines()[0] for before, after in zip(areas, areas[1:])
+                  if str(path.resolve()) in before), None)
+    test.assertIsNotNone(flags, "private mapping absent from smaps")
+    test.assertIn("nr", flags.split())
+    test.assertNotIn("ac", flags.split())
+
+
 class StorageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -237,17 +252,7 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<I", self.image, (start + reserved) * SECTOR + hint * 4)[0], 0)
 
     def test_mapping_without_memory_reservation(self):
-        try:
-            if Path("/proc/sys/vm/overcommit_memory").read_text().strip() == "2":
-                self.skipTest("the kernel ignores the flag with strict overcommit")
-            areas = Path("/proc/self/smaps").read_text().split("VmFlags:")
-        except OSError as exc:
-            self.skipTest(f"cannot inspect memory mappings: {exc}")
-        flags = next((after.splitlines()[0] for before, after in zip(areas, areas[1:])
-                      if str(self.output.resolve()) in before), None)
-        self.assertIsNotNone(flags, "storage mapping absent from smaps")
-        self.assertIn("nr", flags.split())
-        self.assertNotIn("ac", flags.split())
+        check_unreserved(self, self.output)
 
     def test_transfer_bounds(self):
         with self.assertRaisesRegex(ValueError, "block range"):

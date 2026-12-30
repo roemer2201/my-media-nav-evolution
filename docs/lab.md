@@ -129,6 +129,60 @@ On 2026-12-28, simulated double-clicks opened `\MD\Musik` and exposed
 passed playback, volume, mute, standby, previous and stop checks with dummy
 SDL video and audio. For CE playback see [guest I2S audio](#guest-i2s-audio).
 
+#### Session-only USB writes
+
+The default remains write-protected. Opt in with `--usb-session-writes`
+or the environment setting below. Use `--no-usb-session-writes` to
+override the environment. The switch requires a primary disk and applies
+to each connected disk independently, including both ports in Explorer.
+
+```sh
+MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="${MMC}" \
+  MEDIANAV_LAB_USB="/absolute/path/to/stick.img" MEDIANAV_LAB_USB_SESSION_WRITES=1 \
+  make -C lab desktop
+```
+
+The source descriptor stays read-only. Each connection gets a private
+copy-on-write mapping of the IMG or disposable FAT projection of an ISO.
+CE sees its changes until exit. The host preview still reads the original
+projection. The model accepts WRITE(10) only after validating direction,
+length and bounds and receiving the entire payload. Reset drops unfinished
+commands and keeps completed sectors in this session. A new session
+starts from the source. Modified pages cost host memory.
+
+In `kernel.usb` and per port in `kernel.usb_hub.ports`, `read_only`
+describes the guest view. `write_commands` counts attempted SCSI write
+commands including rejected and interrupted ones. `writes_completed`
+counts nonempty writes committed to the private view. `sectors_written`
+counts 512-byte sectors including repeats. These are bus counters, not
+process attribution or a count of distinct files.
+
+**9.1.3 observations.** On a fresh session with one generated MP3 using
+`services --micom boot-poll`, there were zero write requests at LG home,
+the file-size return at 0x19120, the MgrUSB indexing-complete path at
+0x1f324 and the last sample at tick 230304. There were 1152 sectors read.
+A separate CE test program creating a directory in `\MD` completed four
+writes. Its new directory was visible in the private image. The source
+hash stayed unchanged.
+
+**Map utility controls.** In separate CE Explorer boots with an empty
+64 MiB FAT32 stick, open My Device, Storage Card4, NNG and the indicated
+program. No update media or physical unit was used. Match the first 128
+executing bytes at each entry against its local PE before attributing
+startup. Stop counting at desktop refresh 7100.
+
+| Original executable | Entry | Entry tick | Completed writes / sectors |
+|---|---|---:|---:|
+| `synctool/synctool.exe` | 0x46b6f0 | 220014 | 1618 / 1618 |
+| `synctool_update.exe` | 0x203f0 | 183308 | 11 / 11 |
+
+An instrumented repeat of the first program saw no writes before its
+double tap at refresh 4260. The first write arrived at tick 236792.
+The count at refresh 7100 repeated exactly. Both source hashes stayed
+unchanged. This establishes USB writes during the original utilities'
+startup even on an empty stick. A complete map update, the purpose of
+every write and the normal in-car workflow remain unverified.
+
 ### Guest I2S audio
 
 Add `--guest-audio` to an interactive `desktop` or to `services --micom boot
@@ -346,7 +400,7 @@ MEDIANAV_LAB_USB=/path/first.img MEDIANAV_LAB_USB_SECOND=/path/second.iso make -
 
 The CLI equivalents are `--usb first.img --usb-hub` and
 `--usb first.img --usb-second second.iso`. A second disk implies the hub.
-Both disks are read-only and can be either FAT32 images or data ISOs.
+Both disks default to read-only and can be FAT32 images or data ISOs.
 The PC player and the existing `usb` report refer to the first disk.
 `usb_hub` reports hub configuration, descriptor and interrupt counts
 and each connected port's address, capacity and sector reads.
