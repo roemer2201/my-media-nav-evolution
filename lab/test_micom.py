@@ -22,6 +22,22 @@ class MicomTests(unittest.TestCase):
     def send(self, peer, data):
         return b"".join(peer.send(value) for value in data)
 
+    def test_io_status_read_is_passive_and_exact(self):
+        for mode in ("ack", "boot", "boot-poll"):
+            peer = Micom(mode)
+            self.send(peer, frame(1, 1, 0, b""))
+            peer.status_seen = True
+            packet = frame(9, 5, 1, b"\x90\0\0\0")
+            for wrong in (packet[:-1] + bytes((packet[-1] ^ 1,)), frame(9, 5, 1, bytes(4)),
+                          frame(9, 5, 1, bytes((0, 0, 0, 144))), frame(9, 5, 2, packet[4:8]),
+                          frame(1, 5, 1, packet[4:8]), frame(9, 6, 1, packet[4:8])):
+                self.assertEqual(self.send(peer, wrong), b"")
+            self.assertEqual(self.send(peer, packet[:-1]), b"")
+            self.assertEqual(peer.io_status_reads, 0)
+            self.assertEqual(self.send(peer, packet[-1:] + packet * 2), b"")
+            self.assertEqual(peer.io_status_reads, 3)
+            self.assertEqual((peer.periodic_polls, peer.polls, peer.replies), (0, 1, 1))
+
     def test_wire_layout_and_first_boot_only(self):
         peer = Micom("boot")
         poll = frame(1, 1, 0, b"")
@@ -310,6 +326,14 @@ class HomeTests(unittest.TestCase):
         self.board.refresh(self.cpu)
         self.assertEqual(self.board.stop, [HOME])
         self.cpu.emu_stop.assert_called_once()
+
+    def test_status_read_counter_in_report(self):
+        board = self.board
+        board.enable_micom(self.cpu, "boot")
+        for value in frame(9, 5, 1, bytes((144, 0, 0, 0))) * 3:
+            self.assertEqual(board.micom.send(value), b"")
+        self.assertEqual(board.report()["micom"]["io_status_reads"], 3)
+        self.assertEqual(board.report()["micom"]["replies"], 0)
 
     def test_periodic_profile_requires_verified_handler_and_lg_screen(self):
         board = self.board

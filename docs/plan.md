@@ -108,7 +108,10 @@ The [post-boot call table](lab.md#micom-after-boot-status) separates
 event acknowledgements from reads that require payloads. The optional
 `boot-poll` experiment acknowledges only the periodic empty command 255
 after the boot handler runs. The same LG menu appeared with fewer timeouts.
-Read data, write effects and physical responses remain unverified.
+[Manager 9 I/O status](lab.md#manager-9-io-status-read) now has a passive
+request counter and code evidence for the illumination and ignition flags.
+Establish the remaining bits and their source before modeling a reply.
+Write effects and physical responses remain unverified.
 
 ### Timer and storage checks
 

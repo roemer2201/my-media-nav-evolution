@@ -21,6 +21,10 @@ def frame(manager, group, command, payload):
     return data + bytes((reduce(xor, data),))
 
 
+# MicomManager.exe 9.1.3, SendReadCmd at 0x24878. Observe retries only.
+IO_STATUS_READ = frame(9, 5, 1, (0x90).to_bytes(4, "little"))
+
+
 class Micom:
     """Respond to the startup poll and optionally the periodic empty command."""
 
@@ -32,6 +36,7 @@ class Micom:
         self.polls = 0
         self.replies = 0
         self.status_seen = False
+        self.io_status_reads = 0
         self.periodic_polls = 0
         self.periodic_acks = 0
 
@@ -43,6 +48,9 @@ class Micom:
             return b""
         data = self.buffer
         self.buffer = bytearray()
+        if data == IO_STATUS_READ:
+            self.io_status_reads += 1
+            return b""
         # SendCommandEx at 0x191e4. The same command is also sent before
         # startup. Wait for the verified status handler, not just TX.
         if self.status_seen and self.replies and data == frame(1, 1, 255, b""):

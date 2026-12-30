@@ -690,6 +690,29 @@ read and write diagnostics persisted. Console lines include earlier
 activity and summaries, so they cannot be equated to frame counts.
 No real control unit or physical MICOM exchange was measured.
 
+#### Manager 9 I/O status read
+
+The 9.1.3 call at 0x24878 requests one byte from manager 9 at address
+0x90. See 0x24864-0x2487c for the count, output buffer and arguments.
+SendReadCmd stores the address low byte first at 0x1854c-0x1856c and
+passes group 5 and a four-byte payload at 0x18598-0x185b8. The optional
+peer counts complete, checksum-valid requests in `micom.io_status_reads`
+including retries. It does not answer them or retain the payload.
+
+**Observed on 9.1.3.** Two headless boots from the same private MMC
+each counted three matching requests up to the LG home screen. In
+`boot`, COM2 received eight bytes. In `boot-poll`, eight periodic ACKs
+raised that total to 16. The reads elicited no bytes in either mode.
+
+**Code evidence.** A zero return at 0x24880 skips decoding. On success
+0x2488c-0x24890 saves the byte at context offset 0xb00. The diagnostic
+at 0x24908 (format at 0x61a58) identifies I/O status, illumination and
+ignition detection. The code at 0x2489c-0x248b0 turns mask 0x02 into the
+illumination flag and 0x248d8-0x248ec turns 0x04 into the ignition flag.
+The branch at 0x248b4-0x248d0 also stores a boolean from 0x20 at offset
+0xaed. Its meaning is unverified. These masks do not establish the actual
+state of a vehicle, the other bits or a valid complete response.
+
 #### What triggers AppMain
 
 1. Timer state 5 dispatches through the table at 0x27a88 to 0x27c50.
