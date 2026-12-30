@@ -658,6 +658,118 @@ state of a physical radio or establish that a specific missing MICOM
 response causes the prompt. No key was inspected, entered or guessed.
 The prompt was left in place.
 
+##### Who does what before input
+
+The [Dacia Media Nav Evolution guide, page 20](https://cdn.group.renault.com/dac/ch/dacia-new-cars/user-manuals/Media-Nav-Evolution_Guide_DE.pdf#page=20)
+describes the four-digit security code after loss of power.
+[Renault's Media Nav Evolution manual, German section, page 82](https://world.e-guides.renault.com/sites/default/files/vehicule-multimedia-version/media-nav-evolution-nx1332-9_fra-deu-nld.pdf#page=178)
+describes four empty positions, a numeric keypad and OK. The observed
+9.1.3 screen has those features under the English heading "Authentication
+key". This strongly supports the radio-code interpretation. The manuals
+describe the user interface. They do not specify which component checks
+the code or why the virtual unit asks for it.
+
+**Process boundaries in 9.1.3.** Addresses below are virtual addresses
+within the named image. These applications share virtual addresses,
+so each local probe also checked code in the active physical mapping.
+
+- MicomManager.exe opened COM2 (literal 0x66488, call at 0x2baa0)
+  and set up a CE window class named MGRMCM (literal 0x65c6c,
+  passed at 0x2b6d0 to the registration helper at 0x2b61c). The call
+  at 0x2b718 creates its window. Timer 2 and the launch of CodeChecker
+  belong to this process as described above.
+- AppMain.exe looks up the CodeChecker window (literal 0x17fc98 at
+  0x1278d0). The return at 0x1278d4 distinguishes finding a window
+  from having called FindWindowW. This lookup is separate from the
+  process launch by MicomManager.
+- CodeChecker.exe registers its own window procedure at 0x1a7a0
+  through RegisterClassW at 0x1a970. At 0x1a684 it selects the
+  CodeChecker class (0x1d5e0). The CreateWindowExW call at 0x1a6b8
+  requests an 800 by 480 window. ShowWindow at 0x1a6dc and
+  UpdateWindow at 0x1a6e4 precede the GetMessageW and DispatchMessageW
+  loop at 0x1aa50 and 0x1aa3c.
+
+**Two interfaces must be distinguished.** MGRMCM is a window class.
+CodeChecker contains FindWindowW calls for it at 0x19054 and 0x1a7f0
+and PostMessageW calls at 0x19074 and 0x1a83c. The second pair belongs
+to the WM_DESTROY path (message 2 at 0x1a7bc-0x1a7c0). Their presence
+alone does not establish a message exchange while the prompt is idle.
+
+`MGR1:` is a CE device name used as a CreateFileW argument in both
+executables. See CodeChecker at 0x115e4-0x11608 and MicomManager at
+0x203c4-0x203cc and 0x20480-0x20488. The ROM module drvmgr.dll exports
+MGR_Open, MGR_IOControl and MGR_Close at 0xc09619f0, 0xc0961c08 and
+0xc0961a04 respectively. A shared device prefix does not identify a
+caller or imply that a request goes over the serial port. A search for
+the literal UTF-16 device name `COM2:` found it in MicomManager and not
+in CodeChecker. This does not exclude indirect communication.
+
+**Scope of the measurements.** Use a fresh private mapping of the same
+9.1.3 MMC for each run, no USB and no user input. Select `services`
+with `--window` so the lab keeps running past LG home. The ordinary
+headless run ends too early for this observation. The private checks
+below used the board view callback to keep the guest running, ended
+the session from the host and compared the display separately. No prompt
+buttons were pressed. Local hooks checked the program counter
+and matched up to 96 bytes of code on the same page against the
+corresponding executable. Driver probes checked virtual and physical
+addresses. These observations do not affect boot criteria. The regular
+lab JSON does not report these extra sites.
+
+| First observed milestone (board ticks) | boot | boot-poll |
+|---|---:|---:|
+| Successful COM2 open in MicomManager at 0x2baa8 | 75918 | 75918 |
+| Nonzero MGRMCM window handle at 0x2b720 | 77411 | 77411 |
+| Timer request at 0x1fee4 | 93363 | 92889 |
+| AppMain lookup returned no window at 0x1278d4 | 107701 | 106758 |
+| Timer cancellation at 0x29b70 | 178922 | 176854 |
+| Launch wrapper call at 0x21f74 | 179526 | 177458 |
+| CodeChecker entry at 0x1af28 | 179665 | 177597 |
+| CreateWindowExW call at 0x1a6b8 | 179777 | 177875 |
+| Window procedure entered at 0x1a7a0 | 179784 | 177881 |
+| BitBlt via 0x1b734 | 186410 | 184642 |
+| DrawTextW via 0x1b724 | 194435 | 192662 |
+| CreateWindowExW returned a window at 0x1a6c0 | 206398 | 204696 |
+| First GetMessageW at 0x1aa50 | 206534 | 204718 |
+
+Window creation dispatched the window procedure and drawing calls
+before CreateWindowExW returned. Entry into CodeChecker, a visible
+screen and the message loop are distinct observations.
+
+**Display control.** The two observation windows ended at tick 225024
+for boot and 243200 for boot-poll, both with zero touch samples. No raw
+COM2 traffic was saved. An initial direct RGB comparison was inconclusive
+because a 16-bit display surface and a PNG loaded back into memory can
+use different channel rounding. Two further runs without the extra PC
+hooks used the same PNG encoder as the existing local reference. Sampling
+every 320 ticks, the first byte-for-byte match to the untouched prompt
+was at tick 204160 in boot and 202560 in boot-poll. The totals at the
+respective cutoffs were 8 and 28 COM2 RX bytes, including 0 and 20
+periodic acknowledgements. These are counts at different deadlines,
+not rates. Acknowledging the periodic poll did not prevent the prompt
+in this experiment.
+
+**What was absent before input.** Both runs reached three BitBlt and
+sixteen DrawTextW calls through the CodeChecker stubs above. Neither
+run showed a CodeChecker call through its FindWindowW or PostMessageW
+stub (0x1aaf8 and 0x1aa88), a return from its MGR1: open at 0x11608,
+or either DeviceIoControl call at 0x1174c and 0x118ac. These are
+observations at the named sites only. In the boot-poll control the
+three driver probes were active early in startup. The last observed
+MGR_IOControl entry was at tick 175782, before CodeChecker entered.
+No MGR_Open, MGR_IOControl or MGR_Close entry was observed between
+CodeChecker entry and the end of that control. That timing gives no
+basis for attributing an earlier driver call to CodeChecker.
+
+**Limits.** The simulated COM2 peer supplies synthetic boot traffic and
+optional periodic acknowledgements. It is not a physical MICOM. The
+private settings flash starts erased. Neither fact proves why the
+firmware requests authorization. The observations establish a launch
+and display sequence only. No input was submitted, no credential or
+device payload was read by the probes, and no response was simulated
+for the prompt. Where the code is checked, where state persists and
+whether a particular radio's code applies to this guest remain unknown.
+
 ### Headless boot and tests
 
 ```sh
