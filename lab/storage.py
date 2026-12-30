@@ -1,6 +1,5 @@
 """Build four FAT32 volumes for the CE lab and open an image with private writes."""
 
-import mmap
 import os
 import shutil
 import stat
@@ -9,7 +8,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from media import MIB, SECTOR, fat32, valid_leaf
+from media import MIB, SECTOR, fat32, private_map, valid_leaf
 
 # Synthetic high-capacity MMC. Leave unused space sparse. The four test
 # volumes are sized for the update, not a reconstruction of the car's disk.
@@ -41,10 +40,7 @@ def open_storage(path):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode) or info.st_size != CAPACITY:
         raise ValueError("expected a regular 4 GiB lab storage image")
-    # Private pages without a 4 GiB memory reservation. Python names the Linux flag since 3.13.
-    flags = mmap.MAP_PRIVATE | getattr(mmap, "MAP_NORESERVE", 0x4000)
-    with path.open("rb") as source, mmap.mmap(source.fileno(), 0, flags=flags,
-                                              prot=mmap.PROT_READ | mmap.PROT_WRITE) as image:
+    with path.open("rb") as source, private_map(source) as image:
         partitions(image)
         yield image
 

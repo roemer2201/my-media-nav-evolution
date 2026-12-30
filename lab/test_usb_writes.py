@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from media import open_disk
+from test_storage import check_unreserved
 from usb import Stick
 
 
@@ -105,6 +106,11 @@ class SessionTests(unittest.TestCase):
                 raise RuntimeError("end session")
         self.assertFalse(temp.exists())
         self.assertEqual(path.read_bytes(), original)
+
+    def test_large_images_need_no_memory_reservation(self):
+        # A stick image can exceed RAM and swap. Only modified pages cost memory.
+        with open_disk(self.path, session_writes=True):
+            check_unreserved(self, self.path)
 
     def test_bad_writes_do_not_commit(self):
         with open_disk(self.path, session_writes=True) as disk:

@@ -34,6 +34,13 @@ def fat32(boot, sectors):
     return 65525 <= clusters < 0xffffff5 and 2 <= root < clusters + 2 <= length * 128
 
 
+def private_map(stream):
+    """Map a file for private writes without reserving memory for its full size."""
+    # Python names the Linux flag since 3.13.
+    flags = mmap.MAP_PRIVATE | getattr(mmap, "MAP_NORESERVE", 0x4000)
+    return mmap.mmap(stream.fileno(), 0, flags=flags, prot=mmap.PROT_READ | mmap.PROT_WRITE)
+
+
 class Disk:
     def __init__(self, stream):
         self.stream = stream
@@ -159,5 +166,5 @@ def open_disk(path, *, progress=None, session_writes=False):
             source = stack.enter_context(temp.open("rb"))
         disk = Disk(source)
         if session_writes:
-            disk._private = stack.enter_context(mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_COPY))
+            disk._private = stack.enter_context(private_map(source))
         yield disk
