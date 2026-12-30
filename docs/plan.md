@@ -96,11 +96,14 @@ COM4 interrupts and an idle UART0. The boot-status handler, CreateProcessW
 return, AppMain entry and guest display have separate checks. Subsequent
 commands still time out. A simulated tap opened Audio Settings. The guest
 later displayed an [Authentication key prompt](lab.md#authentication-key-prompt).
-A no-touch run traced timer 2 in MicomManager to the launch of CodeChecker.
-The reason for the authorization state and the physical MICOM response
-remain unknown. The prompt was left unanswered.
-The next step is to compare the observed service sequence with a passive
-startup log from a compatible unit, if available.
+The [no-input comparison](lab.md#who-does-what-before-input) traced
+timer 2 and the launch to MicomManager. CodeChecker created a full-screen
+window and drew the UI in both boot modes. AppMain's earlier window lookup
+found no instance. A CE device handle, a window message and a COM2 transfer
+are separate observations. The physical authorization state and the
+component responsible for validating input remain unknown. The prompt was
+left unanswered. Compare startup timing with a passive log from a compatible
+unit if available, without collecting credentials or device payloads.
 
 ### MICOM after boot status
 
