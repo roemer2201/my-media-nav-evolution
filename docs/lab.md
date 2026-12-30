@@ -296,6 +296,53 @@ Different CE processes can execute at the same virtual address. The digest
 identifies that code fragment only. It cannot verify a whole executable or
 tell whether the process stayed alive.
 
+### LG media indexing
+
+**Observed in local 9.1.3 emulation.** With a fresh private internal card,
+`services --micom boot` and one FAT32 image attached at the boot-status
+handler, MgrUSB found and opened `\MD\TONE16.MP3`. There was no click or
+host player action. The file was a four-second generated test tone. A
+second measurement compared the two CreateFileW input pointers against
+only the known test path, including the terminating NUL. Both matched.
+The temporary translation probe, media and recordings stayed local.
+
+To repeat the input, use an empty private directory with FFmpeg, dosfstools
+and mtools. Results below refer to a 64 MiB image with one root file.
+Other encoders or layouts can change file size and timing.
+
+```sh
+ffmpeg -n -loglevel error -f lavfi -i "sine=frequency=997:sample_rate=44100:duration=4" \
+  -ac 2 -b:a 128k -map_metadata -1 -write_xing 0 -id3v2_version 0 TONE16.MP3
+truncate -s 64M tone.img
+mkfs.vfat -F 32 -n TONE16 tone.img
+mcopy -i tone.img TONE16.MP3 ::/
+```
+
+With the same NK and MMC as in the LG experiment, use
+`MEDIANAV_LAB_USB=/absolute/path/to/tone.img MEDIANAV_LAB_MICOM=boot MEDIANAV_LAB_WINDOW=1 make -C lab services`.
+Keep the window open through indexing. The regular JSON report identifies
+process entry and sector reads. The table gives separate local observations
+at MgrUSB.exe call sites after matching the executing code against its PE
+image. Virtual PC alone is ambiguous between CE processes.
+
+| Board tick | Virtual PC | Evidence |
+|---:|---|---|
+| 156520-156527 | 0x13834, 0x1383c | FindFirstFileW returned a valid handle. |
+| 156684 | 0x13c18 | Scanner selected the .MP3 comparison, literal at 0x284c4. |
+| 156799-156811 | 0x190dc, 0x190e4 | CreateFileW on the test path returned a valid handle. |
+| 156811 | 0x19120 | GetFileSize returned 64783, matching the generated file. |
+| 156865 | 0x19160 | ReadFile succeeded with ten bytes read, the requested length. |
+| 165008-165012 | 0x1a6ec, 0x1a6f4 | Second successful open of the same path. |
+| 165057 | 0x1cb14 | The manager reached its play-success diagnostic. |
+| 167071 | 0x1f324 | The manager reached its indexing-complete diagnostic. |
+
+The file opened before indexing completed. In the 400-file ISO control
+the same extension comparison ran 400 times and the indexing-complete
+path ran once. Neither of the two test-track open sites ran there.
+The trace establishes discovery, indexing and a successful guest file
+read. It provides no evidence of decoded PCM reaching an audio device.
+The PC player is independent. No hardware was involved.
+
 ### Trace LG services
 
 Use the same trusted 9.1.3 kernel and the four-volume [internal image](#internal-storage).
@@ -419,8 +466,9 @@ The Settings control without media on `b568670` showed Audio Settings by
 refresh 1650. The corrected DMA behavior could not affect these transfers
 and does not explain either symptom. The reset variant is not a CLI mode.
 
-A separate FAT32 boot is covered by the optional board tests. The results
-do not establish LG media indexing, guest playback or arbitrary hotplug.
+A separate FAT32 boot is covered by the optional board tests. The
+[MgrUSB test](#lg-media-indexing) traces indexing and a guest file open.
+Guest audio output and arbitrary hotplug remain unverified.
 
 **Touch limitation.** In two SDL dummy sessions a mouse press on Settings
 800 display refreshes after home and release seven refreshes later reached

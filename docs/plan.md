@@ -63,6 +63,12 @@ The [USB window startup](lab.md#usb-media-and-sound) now reports progress
 while preparing an ISO. The FAT writer still slows down in large directories.
 Keep the existing filename and size checks when optimizing it.
 
+## LG media (2026-12-30)
+
+The [MgrUSB experiment](lab.md#lg-media-indexing) confirmed discovery,
+two opens of a generated MP3, a successful read and the indexing-complete
+path in 9.1.3. Check decoding separately before claiming guest audio output.
+
 ## Lab update (2026-12-29)
 
 The [launcher test](lab.md#trace-the-lg-launcher) follows the normal 9.1.3
@@ -118,8 +124,8 @@ reused by fsdmgr.dll. Investigate the serial context lifetime.
 Release dispatch took longer with USB and overlapped display work.
 Identify the target window. With a stick attached, two samples reached the
 driver but the expected Audio Settings screen was absent at the comparison
-point. Investigate guest input readiness. Media indexing and guest audio
-remain unverified.
+point. Investigate guest input readiness. Separate sections cover media
+indexing and guest audio.
 Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.
