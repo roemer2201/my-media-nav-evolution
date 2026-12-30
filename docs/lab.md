@@ -1,5 +1,8 @@
 # Media Nav Evolution lab
 
+See the [2026-12-30 handoff](next-session.md) for the reviewed baseline,
+open PRs, test commands and next experiments.
+
 See the [lab plan](lab-plan.md) for the original scope.
 
 Use **desktop** for the Windows CE 6.0 Explorer in the 9.1.3 firmware.
