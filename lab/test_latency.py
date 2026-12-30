@@ -137,6 +137,15 @@ class ModelTests(unittest.TestCase):
         check_toggle(p)
         self.assertEqual(messages, ["play", "pause", "pause"])
 
+    def test_cli_routes_selected_peer_parameters(self):
+        import main
+        args = ["main.py", "blue-timing", "--input", __file__, "--peer-ms", "80", "-s"]
+        with patch.dict(os.environ, {"MEDIANAV_LAB_RATE": "44100", "MEDIANAV_LAB_PEER_MS": "1",
+                                     "MEDIANAV_LAB_GAP_MS": "600"}), patch.object(sys, "argv", args), \
+                patch("latency.measure", return_value={}) as run:
+            main.main()
+        run.assert_called_once_with(Path(__file__).read_bytes(), 44100, 80, 600)
+
     def test_input_bounds(self):
         for args in ((8000, 0, 0), (44100, -1, 0), (44100, 101, 0), (48000, 0, 5001)):
             with self.assertRaisesRegex(ValueError, "expected 44100"):

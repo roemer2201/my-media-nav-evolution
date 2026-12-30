@@ -2,7 +2,7 @@
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
 Version: 1.7.0 (2026-12-30)
-1.7.0: Trace Blue.exe commands and model a synthetic PCM peer.
+1.7.0: Add optional audio experiments for the local 9.1.3 firmware.
 1.6.1: Validate USB against the same boot modes as the LG display.
 1.6.0: Extend optional LG home experiments in the services profile.
 1.5.1: Validate synthetic profile defaults before opening any output files.
