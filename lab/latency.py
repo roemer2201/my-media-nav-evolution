@@ -3,12 +3,14 @@
 Run only the pinned Blue.exe in private memory. Count guest instructions to
 the CSR queue boundary. Use a separate deterministic sample clock for audio.
 """
+import hashlib
 import struct
 from collections import deque
 
 import unicorn as uc
 
 from blue import LIST, STATE, Player, players
+from guest import Guest, RW, STACK
 
 # Internal Blue dispatch messages, operation IDs and expected handler PCs.
 COMMANDS = {
@@ -173,7 +175,58 @@ class Suspend(Control):
         return state, self.responses.copy(), self.posts.copy()
 
 
-def suspend_trial(player, threshold):
+APP_SHA256 = "8f869e476eca5a1eaf188cb822ef305f8df2ea67a52a649ada889619d7757d20"
+
+
+class Receiver(Guest):
+    """Run only the HOMER window procedure with a minimal AppMain object graph."""
+
+    def __init__(self, data, flag):
+        if hashlib.sha256(data).hexdigest() != APP_SHA256:
+            raise ValueError("unsupported AppMain.exe SHA-256")
+        super().__init__(data)
+        self.cpu.mem_map(0x400000, 0x3000, RW)
+        self.put(0x18c100, 0x400000)
+        self.put(0x40009c, 0x401000)
+        self.put(0x4000a0, 0x402000)
+        self.put(0x4026d0, flag)
+        self.debug = []
+        self.sites = []
+
+    def api(self, dll, key):
+        if (dll, key) == ("cmndll.dll", "DbgDebugPrint"):
+            self.debug.append(self.arg(4))
+            return 0
+        return super().api(dll, key)
+
+    def deliver(self, post):
+        def step(cpu, pc, width, user):
+            if pc in (0x10bcc4, 0x112988, 0x1129d4, 0x113c28, 0x113cd4, 0x115760, 0x10c1b0):
+                self.sites.append(pc)
+
+        def snapshot():
+            return [(start, bytes(self.cpu.mem_read(start, end - start + 1)))
+                    for start, end, prot in self.cpu.mem_regions()
+                    if prot & uc.UC_PROT_WRITE and start != STACK]
+
+        self.cpu.hook_add(uc.UC_HOOK_CODE, step, begin=0x10000, end=0x18ffff)
+        before = snapshot()
+        result = self.invoke(0x10bb2c, *post)
+        return result, self.sites, self.debug, snapshot() == before
+
+
+def receive_suspend(data, post):
+    """Deliver the captured post under both values of the dispatch flag."""
+    routes = ([0x1129d4], [0x113c28, 0x113cd4, 0x115760])
+    for flag, route in enumerate(routes):
+        sites = [0x10bcc4, 0x112988, *route, 0x10c1b0]
+        expected = (0, sites, [0x3070901] if flag else [], True)
+        if Receiver(data, flag).deliver(post) != expected:
+            raise ValueError("unexpected AppMain suspend dispatch")
+    return {"window": "HOMER", "flags_checked": [0, 1], "non_stack_data_unchanged": True}
+
+
+def suspend_trial(player, threshold, appmain=None):
     """Check the real handler, including rejection of a repeated indication."""
     request(player, "play")
     player.activate()
@@ -186,10 +239,14 @@ def suspend_trial(player, threshold):
     player.events.clear()
     response = (0x1c, Suspend.LABEL, 0, 1, MESSAGE + 8, 0)
     post = (2, 0x8066, 0x3070901, 0)
-    if player.indicate() != (2, [response], [post]):
+    accepted = player.indicate()
+    if accepted != (2, [response], [post]):
         raise ValueError("unexpected stream suspend response or notification")
     if player.events or not player.playing or list(player.queue) != before:
         raise ValueError("suspend handler changed wave output synchronously")
+    receiver = {}
+    if appmain is not None:
+        receiver["appmain"] = receive_suspend(appmain, accepted[2][0])
     rejected = (0x1c, Suspend.LABEL, Suspend.HANDLE, 1, MESSAGE + 8, 0x31)
     if player.indicate() != (2, [rejected], []):
         raise ValueError("expected repeated suspend rejection")
@@ -199,7 +256,7 @@ def suspend_trial(player, threshold):
         player.complete()
     if player.playing or player.queue or list(player.events) != [("waveOutPause", 0)]:
         raise ValueError("unexpected wave events after suspend")
-    return {"synthetic_indication": True, "pause_enqueue_step": command["enqueue_step"],
+    return {**receiver, "synthetic_indication": True, "pause_enqueue_step": command["enqueue_step"],
             "stream_state": [3, 2], "posted_wparam": hex(post[2]), "repeat_error": hex(rejected[-1]),
             "pending_after_indication": len(before), "on_manual_drain": list(player.events)}
 
@@ -331,7 +388,7 @@ def check_toggle(player):
         raise ValueError("second pause did not toggle to play")
 
 
-def measure(data, rate=48000, delay_ms=0, gap_ms=350):
+def measure(data, rate=48000, delay_ms=0, gap_ms=350, *, appmain=None):
     """One regular and one interrupted stream per build, plus a direct stop."""
     if rate not in (44100, 48000) or not 0 <= delay_ms <= 100 or not 0 <= gap_ms <= 5000:
         raise ValueError("expected 44100/48000 Hz, peer delay 0..100 ms and gap 0..5000 ms")
@@ -347,7 +404,7 @@ def measure(data, rate=48000, delay_ms=0, gap_ms=350):
         player.stop_output()
         builds[f"BT{threshold}"]["independent_stop"] = list(player.events)[:2]
     for threshold, player in players(data, factory=Suspend, thresholds=(11, 5, 3)).items():
-        builds[f"BT{threshold}"]["remote_suspend"] = suspend_trial(player, threshold)
+        builds[f"BT{threshold}"]["remote_suspend"] = suspend_trial(player, threshold, appmain)
     return {"synthetic_peer": True, "clock": "PCM frames, no radio, UI or speaker timing",
             "rate_hz": rate, "peer_delay_ms": delay_ms, "frames_per_block": FRAMES,
             "variants": builds}

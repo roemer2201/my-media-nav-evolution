@@ -1,6 +1,7 @@
 """Offline pass-through and virtual time tests, plus an opt-in 9.1.3 run."""
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -8,7 +9,7 @@ from unittest.mock import Mock, patch
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
 from latency import (Control, FRAMES, HEAP, MESSAGE, Peer, Suspend, check_toggle,
-                     measure, request, suspend_trial, trial)
+                     measure, receive_suspend, request, suspend_trial, trial)
 
 
 class Stub:
@@ -198,6 +199,41 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(p.api("coredll.dll", 865), 1)
         self.assertEqual(p.posts, [(2, 0x8066, 0x3070901, 0)])
 
+    def test_receiver_needs_both_paths_log_and_unchanged_data(self):
+        post = (2, 0x8066, 0x3070901, 0)
+        early = (0, [0x10bcc4, 0x112988, 0x1129d4, 0x10c1b0], [], True)
+        path = [0x10bcc4, 0x112988, 0x113c28, 0x113cd4, 0x115760, 0x10c1b0]
+        normal = (0, path, [post[2]], True)
+        with self.assertRaisesRegex(ValueError, "AppMain.exe"):
+            receive_suspend(b"unknown", post)
+        with patch("latency.Receiver") as receiver:
+            deliver = receiver.return_value.deliver
+            deliver.side_effect = [early, normal]
+            self.assertTrue(receive_suspend(b"app", post)["non_stack_data_unchanged"])
+            self.assertEqual([c.args[1] for c in receiver.call_args_list], [0, 1])
+            self.assertEqual([c.args for c in deliver.call_args_list], [(post,), (post,)])
+            for bad in (early, (1, *normal[1:]), (0, path[:-2], [post[2]], True),
+                        (0, path, [], True), (0, path, [0x3070801], True),
+                        (0, path, [post[2]], False)):
+                deliver.side_effect = [early, bad]
+                with self.assertRaisesRegex(ValueError, "dispatch"):
+                    receive_suspend(b"app", post)
+            deliver.side_effect = [normal, normal]
+            with self.assertRaisesRegex(ValueError, "dispatch"):
+                receive_suspend(b"app", post)
+
+    def test_cli_storage_card_includes_appmain(self):
+        import main
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "System"
+            folder.mkdir()
+            (folder / "Blue.exe").write_bytes(b"blue")
+            (folder / "AppMain.exe").write_bytes(b"app")
+            with patch.dict(os.environ, {}, clear=True), patch("latency.measure", return_value={}) as run, \
+                    patch.object(sys, "argv", ["main.py", "blue-timing", "--input", work, "-s"]):
+                main.main()
+            run.assert_called_once_with(b"blue", 48000, 0, 350, appmain=b"app")
+
     def test_input_bounds(self):
         for args in ((8000, 0, 0), (44100, -1, 0), (44100, 101, 0), (48000, 0, 5001)):
             with self.assertRaisesRegex(ValueError, "expected 44100"):
@@ -208,11 +244,13 @@ class ModelTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_IMAGE"), "optional local firmware")
     def test_firmware(self):
         from main import firmware_files
-        data, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("System/Blue.exe",))
-        results = measure(data)["variants"]
+        data, app = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]),
+                                   ("System/Blue.exe", "System/AppMain.exe"))
+        results = measure(data, appmain=app)["variants"]
         for n in (11, 5, 3):
             r = results[f"BT{n}"]
             indication = r["remote_suspend"]
+            self.assertTrue(indication["appmain"]["non_stack_data_unchanged"])
             self.assertEqual(indication["pending_after_indication"], n)
             self.assertEqual(indication["on_manual_drain"], [("waveOutPause", 0)])
             self.assertEqual(indication["pause_enqueue_step"], r["gap_0_ms"]["commands"]["pause"]["enqueue_step"])

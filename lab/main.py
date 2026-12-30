@@ -147,6 +147,9 @@ def run(parser, args):
         return {"kernel": boot(path.read_bytes(), cmd, args.verbose)}
     if cmd == "blue-timing":
         from latency import measure
+        if path.is_dir() or path.suffix.lower() == ".lgu":
+            blue, app = firmware_files(path, ("System/Blue.exe", "System/AppMain.exe"))
+            return measure(blue, args.rate, args.peer_ms, args.gap_ms, appmain=app)
         return measure(path.read_bytes(), args.rate, args.peer_ms, args.gap_ms)
     if cmd == "blue":
         return {"wave": compare(path.read_bytes())}
@@ -189,7 +192,8 @@ def main():
                         help="MEDIANAV_LAB_COMMAND (default: demo)")
     parser.add_argument("--input", type=Path, default=env("MEDIANAV_LAB_INPUT"),
                         help="MEDIANAV_LAB_INPUT: demo/build/smoke C source (default radio.c), run trusted PE, "
-                             "bench/firmware full LGU or Storage Card, blue/blue-timing Blue.exe, storage extracted upgrade folder, "
+                             "bench/firmware full LGU or Storage Card, blue/blue-timing Blue.exe, "
+                             "blue-timing also full LGU or Storage Card for AppMain, storage extracted upgrade folder, "
                              "desktop/launcher/services full LGU, Storage Card or NK.bin, boot/boot-psc/explore/exports NK.bin")
     parser.add_argument("--output", type=Path, default=env("MEDIANAV_LAB_OUTPUT"),
                         help="MEDIANAV_LAB_OUTPUT: new PE (build), internal IMG (storage) or PNG (desktop, services --micom boot or boot-poll)")

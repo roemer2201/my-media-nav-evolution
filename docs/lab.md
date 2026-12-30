@@ -995,10 +995,37 @@ In each build pause still took 172 steps to enqueue. Immediately after
 the handler returned, all 11, 5 or 3 pending headers respectively were
 still queued. Neither indication issued a wave call. When the test then
 supplied WOM_DONE for each header, WinPlay called waveOutPause at zero.
-PostMessageW returned success in the fixture. The receiving window did
-not run. A separate consumer could still stop or reset playback sooner.
+PostMessageW returned success in the fixture.
+
+#### Deliver the notification to AppMain
+
+Use a Storage Card directory or the full original LGU as input to also
+exercise the pinned 9.1.3 AppMain.exe. Giving only Blue.exe keeps the
+experiment limited to that process.
+
+```sh
+lab/.venv/bin/python -I lab/main.py blue-timing --input "${ROOT}/Storage Card" --gap-ms 600
+```
+
+**Observation.** Blue.exe looks up window 2 using the name at 0x10fc98
+(Homer, lookup at 0x33684..0x336b4). AppMain names HOMER at 0x10b958
+and sets its procedure at 0x10b954..0x10b960. The test passes the four
+arguments observed at PostMessageW to that procedure at 0x10bb2c in a
+separate MIPS process. The object pointers and handles are synthetic.
+It tries both values of the flag at offset 0x6d0 checked at 0x1129bc.
+
+- The procedure recognized 0x8066 at 0x10bcc4 and called 0x112988 at
+  0x10bd08. With flag 0 the branch at 0x1129d4 went to the epilogue.
+- With flag 1 it reached 0x113c28 via 0x113b2c. A local substitute for
+  CmnDll.DbgDebugPrint saw 0x3070901. The equality branch at 0x113cd4
+  went directly to the return path at 0x115760.
+
+Both runs returned zero with identical before/after snapshots of writable
+memory outside the stack. Neither issued another command. The experiment
+delivers one message synchronously and cannot rule out other messages,
+timers or threads changing playback.
 
 **Open.** The timings exclude LG touch handling, HCI radio, phone, SBC
-decoding, processing of the posted message and physical speaker timing.
+decoding, message delivery time and physical speaker timing.
 The lower threshold shortened the simulated start. A faster command or a
 shorter audible pause on the car is unproven.
