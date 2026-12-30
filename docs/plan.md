@@ -115,14 +115,24 @@ Investigate the exfat.dll alignment error seen with a large ISO present
 at reset. Identical runs before and after the EHCI page fix ruled out
 reserved pointer bits and C_Page in this sample. With a stick attached, two Settings touch samples reached the
 driver but the expected Audio Settings screen was absent at the comparison
-point. Investigate guest input readiness. Media indexing and guest audio
-remain unverified.
+point. Investigate guest input readiness. See the guest audio update below
+for indexing and playback evidence.
 Recheck translations after DMA in memory
 and fault callbacks. The strict clock alternation control passed on both
 library versions, leaving the historical native crash unexplained.
 DMA completion now preserves command ready until acknowledged. The lost
 status bit was reproduced in a synthetic transfer only. Compare the model
 with hardware timing if a passive trace becomes available.
+
+## Guest audio (2026-12-30)
+
+The optional [I2S monitor](lab.md#guest-i2s-audio) received a 48 kHz
+waveOut test and a 44.1 kHz MP3 decoded by CE DirectShow from USB on
+9.1.3. Both passed with the SDL dummy output. Check physical speakers
+and continuity on a host with audio. The [LG player](lab.md#lg-player-comparison)
+prepared the file and completed indexing but skipped the Run call.
+A local USB route ACK alone did not start playback. Trace the source
+and player state transitions before extending the MICOM model.
 
 ## Lab update (2026-12-28)
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Media Nav lab - run isolated firmware checks or a local CE application.
 
-Version: 1.6.1 (2026-12-30)
+Version: 1.7.0 (2026-12-30)
+1.7.0: Add optional audio experiments for the local 9.1.3 firmware.
 1.6.1: Validate USB against the same boot modes as the LG display.
 1.6.0: Extend optional LG home experiments in the services profile.
 1.5.1: Validate synthetic profile defaults before opening any output files.
@@ -88,6 +89,8 @@ def run(parser, args):
     if cmd in ("build", "storage") and args.output is None:
         parser.error(f"{cmd} requires --output")
     home = cmd == "services" and args.micom in BOOT_MODES
+    if args.guest_audio and (args.output or not (cmd == "desktop" or home and args.window)):
+        parser.error("--guest-audio requires the desktop window or services --micom boot/boot-poll --window")
     if args.window and (not home or args.output):
         parser.error("--window requires services --micom boot or boot-poll without --output")
     if args.output is not None and not home and cmd not in ("desktop", "build", "storage"):
@@ -122,9 +125,14 @@ def run(parser, args):
             with capture as stream:
                 view = Window(disk) if interactive else None
                 try:
+                    if args.guest_audio:
+                        view.enable_audio()
                     result = boot(nk, cmd, args.verbose, disk=disk, storage=storage,
                                   view=view, capture=frames.append if args.output else None,
-                                  micom=args.micom, capture_com2=stream)
+                                  micom=args.micom, capture_com2=stream,
+                                  audio=view.pcm if args.guest_audio else None)
+                    if args.guest_audio:
+                        result["guest_audio"]["host_dropped_buffers"] = view.audio_drops
                 finally:
                     if view:
                         view.close()
@@ -195,6 +203,9 @@ def main():
                         help="MEDIANAV_LAB_USB: read-only FAT32 image or data ISO (desktop or services --micom boot or boot-poll)")
     parser.add_argument("--window", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_WINDOW") == "1",
                         help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot or boot-poll)")
+    parser.add_argument("--guest-audio", action=argparse.BooleanOptionalAction,
+                        default=env("MEDIANAV_LAB_GUEST_AUDIO") == "1",
+                        help="MEDIANAV_LAB_GUEST_AUDIO=1: monitor CE I2S instead of PC preview (window only)")
     profiles = ("off", "ack", *BOOT_MODES)
     parser.add_argument("--micom", choices=profiles, default=env("MEDIANAV_LAB_MICOM") or "off",
                         help="MEDIANAV_LAB_MICOM: synthetic startup input (services only, default off)")

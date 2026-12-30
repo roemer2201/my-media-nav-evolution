@@ -2,6 +2,7 @@
 
 import io
 import time
+import wave
 
 from display import SIZE, pg
 from media import SECTOR
@@ -35,6 +36,8 @@ class Window:
         pg.display.set_caption("Media Nav Evolution 9.1.3 | Windows CE")
         self.fonts = {size: pg.font.Font(None, size) for size in (18, 21, 26, 34, 84)}
         self.disk = disk
+        self.speaker = None
+        self.audio_drops = 0
         self.pressed = self.standby = self.muted = False
         self.previous = self.clock = None
         self.tracks = None
@@ -43,6 +46,42 @@ class Window:
         self.message = "USB ready" if disk else "No USB image"
         self.splash()
         self.draw_controls()
+
+    def enable_audio(self):
+        """Reserve a channel for guest PCM. Keep host MP3 preview out of this run."""
+        pg.mixer.init(frequency=48000, size=-16, channels=2, buffer=512, allowedchanges=0)
+        if pg.mixer.get_init() != (48000, -16, 2):
+            raise ValueError("guest audio requires stereo 48 kHz signed 16-bit SDL output")
+        self.speaker = pg.mixer.Channel(0)
+        self.speaker.set_volume(self.volume / 100)
+        self.message = "CE audio ready"
+        self.draw_controls()
+
+    def pcm(self, rate, data):
+        """Pace a fast guest against SDL, with a bound for a stalled device."""
+        if self.standby:
+            self.audio_drops += 1
+            return
+        deadline = time.monotonic() + 0.1
+        while self.speaker.get_queue() is not None:
+            if time.monotonic() >= deadline:
+                self.audio_drops += 1
+                return
+            time.sleep(0.001)
+        if rate == 48000:
+            sound = pg.mixer.Sound(buffer=data)
+        else:
+            # Let SDL convert the source rate using an in-memory WAV header.
+            stream = io.BytesIO()
+            with wave.open(stream, "wb") as wav:
+                wav.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+                wav.writeframes(data)
+            stream.seek(0)
+            sound = pg.mixer.Sound(file=stream)
+        self.speaker.queue(sound)
+        if self.message == "CE audio ready":
+            self.message = f"CE PCM {rate} Hz"
+            self.draw_controls()
 
     def splash(self):
         self.screen.fill(DARK, (0, 0, *SIZE))
@@ -58,7 +97,7 @@ class Window:
         for key, (x, width, title) in KEYS.items():
             active = not self.standby and (key == "power" or key == "mute" and self.muted)
             color = ACCENT if active else TEXT
-            if (self.standby and key != "power") or (not self.disk and x >= 554):
+            if (self.standby and key != "power") or ((not self.disk or self.speaker) and x >= 554):
                 color = "#7d8992"
             pg.draw.rect(self.screen, KEY, (x, 495, width, 48), border_radius=8)
             mid = x + width // 2, 519
@@ -71,7 +110,8 @@ class Window:
                     title = "NEXT"
                 self.label(title, mid, 34 if len(title) == 1 else 21, color)
         level = 0 if self.muted else self.volume
-        self.label(f"PC AUDIO    /    VOL {level}%", (409, 507), 18, ACCENT)
+        source = "CE" if self.speaker else "PC"
+        self.label(f"{source} AUDIO    /    VOL {level}%", (409, 507), 18, ACCENT)
         self.screen.set_clip((278, 518, 264, 28))
         self.label(self.message.rsplit("/", 1)[-1], (409, 531))
         self.screen.set_clip(None)
@@ -108,7 +148,10 @@ class Window:
             self.standby = not self.standby
             self.clock = None
             self.previous = b""  # redraw the guest or start screen on wake
-            if pg.mixer.get_init():
+            if self.speaker:
+                if self.standby:
+                    self.speaker.stop()
+            elif pg.mixer.get_init():
                 if self.standby:
                     pg.mixer.music.pause()
                 else:
@@ -121,8 +164,12 @@ class Window:
             else:
                 self.volume = max(0, min(100, self.volume + (5 if key == "up" else -5)))
                 self.muted = False
-            if pg.mixer.get_init():
+            if self.speaker:
+                self.speaker.set_volume(0 if self.muted else self.volume / 100)
+            elif pg.mixer.get_init():
                 pg.mixer.music.set_volume(0 if self.muted else self.volume / 100)
+        elif self.speaker:
+            return
         elif self.disk and key in ("prev", "next"):
             from fs.errors import FSError
             from pyfatfs._exceptions import PyFATException

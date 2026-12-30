@@ -2,6 +2,7 @@
 
 import os
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -353,6 +354,34 @@ class BoardTests(unittest.TestCase):
         self.assertIn("unsupported board", self.stop[0])
 
 
+def has_tone(data):
+    """Check both channels in two steady seconds, ignoring MP3 lead/trail padding."""
+    if len(data) % 4 or not 3.8 * 44100 * 4 <= len(data) <= 4.2 * 44100 * 4:
+        return False
+    for start in (22050, 66150):
+        chunk = data[start * 4:(start + 44100) * 4]
+        for samples in zip(*struct.iter_unpack("<hh", chunk)):
+            crossings = sum(a < 0 <= b for a, b in zip(samples, samples[1:]))
+            if not 994 <= crossings <= 1000 or max(samples) < 50 or min(samples) > -50:
+                return False
+    return True
+
+
+class SignalTests(unittest.TestCase):
+    def test_tone_requires_duration_level_frequency_and_both_channels(self):
+        import math
+
+        def signal(hz, scale=500, right=1):
+            values = (round(scale * math.sin(i * hz * 2 * math.pi / 44100)) for i in range(44100))
+            return b"".join(struct.pack("<hh", v, v * right) for v in values) * 4
+
+        stereo = signal(997)
+        self.assertTrue(has_tone(stereo))
+        for bad in (stereo[:-1], stereo[:44100 * 4], bytes(len(stereo)), signal(400),
+                    signal(997, 4), signal(997, right=0)):
+            self.assertFalse(has_tone(bad))
+
+
 @unittest.skipUnless(os.environ.get("MEDIANAV_LAB_TEST_IMAGE"), "optional local firmware")
 class BootTests(unittest.TestCase):
     def test_psc_startup(self):
@@ -574,6 +603,70 @@ class BootTests(unittest.TestCase):
         self.assertEqual(report["com2"]["rx_bytes"], 8 + micom["periodic_acks"])
         self.assertIn("SendReadCmd", report["uart"])
         self.assertGreater(report["micom_timeout_lines"], 0)
+
+    def run_audio_app(self, source, limit, clip=False):
+        from build import compile_app
+        from desktop import DESKTOP
+        from media import open_disk
+        from pyfatfs.PyFat import PyFat
+        from pyfatfs.PyFatFS import PyFatFS
+        nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
+        frames = 0
+        output = []
+
+        def tap(pixels, buttons):
+            nonlocal frames
+            if pixels:
+                frames += 1
+                # My Device -> MD -> Demo.exe in a new, private FAT image.
+                x = {90: 35, 630: 187, 1350: 35}.get(frames)
+                if x:
+                    buttons.extend((flag, x, 22 if frames == 90 else 68) for flag in (7, 13, 7, 13))
+            return frames < limit
+
+        app = compile_app(Path(__file__).parent / "apps" / source)
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "stick.img"
+            path.touch()
+            fat = PyFat()
+            fat.mkfs(str(path), 32, size=64 << 20, volume_id=121)
+            fat.close()
+            with PyFatFS(str(path)) as volume:
+                volume.writebytes("/Demo.exe", app)
+                if clip:
+                    track = Path(work) / "TONE16.MP3"
+                    subprocess.run(["ffmpeg", "-nostdin", "-n", "-loglevel", "error", "-f", "lavfi",
+                                    "-i", "sine=frequency=997:sample_rate=44100:duration=4", "-ac", "2",
+                                    "-b:a", "128k", "-map_metadata", "-1", "-write_xing", "0",
+                                    "-id3v2_version", "0", str(track)], check=True)
+                    volume.writebytes("/TONE16.MP3", track.read_bytes())
+            with open_disk(path) as disk:
+                report = boot(nk, "desktop", False, disk=disk, view=tap,
+                              audio=lambda rate, pcm: output.append(pcm))
+        self.assertEqual(report["stop"], DESKTOP)
+        self.assertNotIn("bus_fault", report)
+        data = b"".join(output)
+        self.assertEqual(len(data), report["guest_audio"]["pcm_frames"] * 4)
+        return report, data
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "optional local MP3 encoder")
+    def test_ce_mp3_to_i2s(self):
+        report, data = self.run_audio_app("mp3test.c", 3050, clip=True)
+        self.assertIn("Lab graph closed", report["uart"])
+        self.assertEqual(report["guest_audio"]["rates_hz"], [44100])
+        self.assertTrue(has_tone(data))
+
+    def test_ce_driver_to_i2s(self):
+        report, data = self.run_audio_app("speaker.c", 1900)
+        self.assertIn("Lab speaker completed", report["uart"])
+        self.assertEqual(report["guest_audio"]["rates_hz"], [48000])
+        self.assertEqual(len(data), 48000)
+        # Compare cycles across page boundaries after the CE mixer gain.
+        left, right = zip(*struct.iter_unpack("<hh", data[:48000]))
+        self.assertTrue(all(0 < abs(r) < abs(l) for l, r in zip(left, right)))
+        for channel in (left, right):
+            self.assertTrue(all((sample > 0) == (i % 48 < 24)
+                                for i, sample in enumerate(channel)))
 
     def test_open_compiled_app_in_explorer(self):
         from build import compile_app

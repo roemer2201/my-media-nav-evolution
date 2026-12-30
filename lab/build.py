@@ -18,6 +18,10 @@ GUI_API = {
     921: "SelectObject", 923: "SetBkMode", 924: "SetTextColor",
     931: "CreateSolidBrush", 935: "FillRect", 945: "DrawTextW", 1177: "GetModuleHandleW",
     1044: "memcpy", 1047: "memset",
+    # Full CE only. The isolated GUI backend does not simulate wave audio.
+    528: "LoadLibraryW", 529: "FreeLibrary", 530: "GetProcAddressW",
+    399: "waveOutOpen", 384: "waveOutClose", 385: "waveOutPrepareHeader",
+    386: "waveOutUnprepareHeader", 387: "waveOutWrite", 390: "waveOutReset", 496: "Sleep",
 }
 BASE = 0x10000
 CODE = 0x11000
