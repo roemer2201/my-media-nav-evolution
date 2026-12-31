@@ -103,6 +103,7 @@ The host opens the source read-only and never mounts it.
   temporary disk space. The conversion allows up to 100,000 entries, files
   smaller than 4 GiB and a 30 GiB size estimate including directory overhead.
   Names invalid on FAT or ambiguous after version removal are rejected.
+  Each folder lists valid short upper-case names such as `TRACK1.MP3` first.
   Audio CDs and UDF-only images are unsupported. Before the window opens,
   the terminal reports scanning, then the number of converted files and
   directories out of the total. Progress goes to standard error at most
