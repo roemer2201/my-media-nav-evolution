@@ -6,6 +6,7 @@ import re
 import stat
 import struct
 import tempfile
+import threading
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
@@ -86,6 +87,44 @@ class Disk:
         return data
 
 
+_space_lock = threading.Lock()
+_space_threads = threading.local()
+_space_users = 0
+
+
+@contextmanager
+def keep_spaces():
+    """Only ISO writers need long entries for spaced short names.
+
+    pyfatfs drops spaces from the alias but refuses the long entry.
+    Share one wrapper across overlapping conversions, including nested
+    callbacks. Other threads still use the original validation rules.
+    """
+    from pyfatfs.EightDotThree import EightDotThree
+    global _space_users, _space_original
+    with _space_lock:
+        if not _space_users:
+            _space_original = vars(EightDotThree)["is_8dot3_conform"]
+            original = EightDotThree.is_8dot3_conform
+
+            def conform(entry_name, *args, **kwargs):
+                if getattr(_space_threads, "depth", 0) and " " in entry_name:
+                    return False
+                return original(entry_name, *args, **kwargs)
+
+            EightDotThree.is_8dot3_conform = staticmethod(conform)
+        _space_users += 1
+        _space_threads.depth = getattr(_space_threads, "depth", 0) + 1
+    try:
+        yield EightDotThree.is_8dot3_conform
+    finally:
+        with _space_lock:
+            _space_threads.depth -= 1
+            _space_users -= 1
+            if not _space_users:
+                EightDotThree.is_8dot3_conform = _space_original
+
+
 def convert_iso(source, target, progress=None):
     """Project an ISO 9660/Joliet data disc into a private, disposable FAT32 image."""
     import pycdlib
@@ -131,12 +170,15 @@ def convert_iso(source, target, progress=None):
         volume.mkfs(str(target), PyFat.FAT_TYPE_FAT32, size=(size + size // 32 + 511) & ~511,
                     label="MEDIANAV", volume_id=0x913)
         volume.close()
-        with PyFatFS(str(target)) as fs:
+        with keep_spaces() as conform, PyFatFS(str(target)) as fs:
+            # In each folder, first add the names that are their own short name.
+            # A generated short name could otherwise take the place of one.
+            entries.sort(key=lambda item: (item[1].count("/"), not conform(PurePosixPath(item[1]).name)))
             for done, (folder, path, src) in enumerate(entries, 1):
                 if folder:
                     fs.makedir(path)
                 else:
-                    with fs.openbin(path, "w") as stream:
+                    with fs.openbin(path, "x") as stream:
                         iso.get_file_from_iso_fp(stream, **{name: src}, blocksize=1024 * 1024)
                 if progress and done < total and time.monotonic() - last >= 1:
                     progress(f"Converting ISO to FAT32 ({done}/{total} entries)")
