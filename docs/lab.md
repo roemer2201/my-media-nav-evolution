@@ -1816,3 +1816,103 @@ after 11, 5 and 3 fresh headers respectively. Discarding avoids the
 modeled tail but does not reduce refill time. Concurrent callbacks,
 locking and a real peer boundary remain open. No installable change
 or update package was made.
+
+#### Is an AVDTP Start a reliable track boundary?
+
+Run the same blue-timing command above. The new `boundary_trials` report
+is a separate, bounded experiment with the pinned Blue.exe variants,
+not a new discard implementation. It replays synthetic indications
+downstream of the radio decoder. The stream and configuration objects
+are fixtures; the phone is absent.
+
+**Observed in 9.1.3.** A synthetic accepted Suspend (stream 3 -> 2) and
+its rejected repeat (error 0x31) leave the queued headers, one partial
+stereo frame and the WinPlay playing flag intact. Start handler 0x1aca0
+checks the matching handle and stream state 2 at 0x1ad98. A Start in
+state 3 is rejected with 0x31 and does not change output. For a suspended
+stream, the byte at session +0x268 -> +0x11c selects the restart path:
+
+| Fixture condition | Original code reached | Output |
+|---|---|---|
+| Start in state 2, flag 0 | 0x1ada8 -> 0x1af88 -> 0x1afc8 | response 0x1a success, stream 3, posts 0x3070801 and 0x3071101, retains old PCM |
+| Start in state 2, flag 1 | 0x1adc0 -> 0x27028 -> 0x1adf0 | waveOutReset and waveOutPause, headers still pending, partial count 4 |
+
+The flag-1 probe stops **before** the subsequent close/open/start chain
+and before the Start response. It does not claim successful restart or
+identify the real source of that flag. Playback status indication
+0x1dc98 saves status at remote +0x218 and posts 0x3070801 for status 1,
+otherwise 0x3070901 (tested 0, 1, 2). It too leaves output unchanged.
+A static search of diagnostic names found playback, system and volume
+notifications, but no named track-change handler. This does not exclude
+an unnamed handler or later asynchronous event.
+
+**Callback negative controls.** Across BT11, BT5 and BT3 the actual
+WinPlay callback at 0x266cc decremented the byte at state +5 after
+WOM_DONE regardless of the previous ownership of the header.
+Submitting one new full block before the reset callbacks drain
+restarted output with threshold+1 headers, including the old headers.
+A valid late completion decremented this total to threshold.
+After all callbacks drained, an injected duplicate at zero wrapped the
+count to 255. In a separate fixture with 25 new headers, including a
+reused old header, a duplicate old callback left the simulated driver
+queue at 25 and the guest count at 24. These are deliberately injected
+duplicates, not evidence that the actual CE wave driver emits them.
+The existing reset left partial count 4; the fixture cleared it only
+in private memory.
+
+**Conclusion.** No safe universal track-change discard trigger has been
+proved. Start/Suspend and playback status describe stream or playback
+state, not track identity. Accepted Suspend is a candidate for a
+transport pause boundary, not a title-change guarantee. A
+counterfactual discard needs a verified input boundary, exclusion of
+new PCM until all old headers are returned exactly once, and clearing
+the partial count under appropriate synchronization before refilling.
+Header reuse prevents a naked header address from identifying a stale
+callback. Real phone ordering, driver completion guarantees, and
+locking are still unverified; no firmware or update package was changed.
+
+#### Track-change notification and two stereo markers
+
+**Stronger evidence than the name search above.** The original 9.1.3
+Blue.exe does handle a track event. See the Bluetooth SIG
+[AVRCP tables 6.31-6.32 and Appendix H](https://files.bluetooth.com/wp-content/uploads/dlm_uploads/2024/10/AVRCP_v1.6.3.pdf#page=64).
+Each variant in `boundary_trials` includes `notifications`. The inputs
+are synthetic and start inside the response handler. The lab models
+an outstanding transaction with automatic re-registration disabled.
+It replays only the queued indication into the original dispatcher.
+
+1. With no pending registration object, 0x705dc checks the transaction
+   label and response 0x0d (CHANGED). Event 2 and length 22 select
+   0x529a8. The eight identifier bytes are reversed by 0x78e3c.
+   A wrong label, wrong length or INTERIM on this branch did not enqueue
+   the indication. A separate path at 0x70644 also calls the builder on
+   INTERIM with a pending request. Never treat the common builder alone
+   as proof of a change.
+2. Primitive 0x821e enters 0x20e24 -> 0x20f7c -> 0x20080. With a nonzero
+   first internal byte, the handler copied eight bytes to remote +0x235
+   and +0x219. With an all-zero identifier or a different nonzero
+   identifier ending in zero on the wire, the old copies survived.
+   The comparison at 0x200e8 passes length **one**. A zero identifier is
+   permissible without browsing. After a successful synthetic 0x8201
+   confirmation, a repeated or ignored identifier still yielded request
+   0x20c with the cached identifier. Events 3 and 4 (end/start) yielded
+   0x821f and 0x8220. None of these cases reset WinPlay.
+3. At 0x27174 and 0x2718c both stream gates (+0x11c and +0x11d) must
+   be open to accept PCM. Play in the fixture scheduled timer 12 at
+   3000 ms. 0x18274 sets the first gate and arms that timer. The next
+   and previous handlers call 0x1ed00 without closing either gate.
+   The gates remained open during the track-change test.
+
+**Sample-level control.** The fixture filled the queue and submitted
+1024 old stereo frames, then 5121 different stereo frames after each
+event. It checked the actual WAVEHDR size and every signed little-endian
+sample in both channels. After Next, Previous, Pause, event 2 or reset
+and drain alone the next header contained 1024 old then 5121 new frames.
+Only the private reset, drain and explicit partial-count clear yielded
+5121 exclusively new frames. At 48 kHz the old fragment alone is
+21.33 ms. This is a chosen input, not a measured phone delay.
+
+**Limit.** Event 2 with CHANGED is a candidate for a logical transition.
+No sample timestamp, proof of subscription on a particular phone or
+ordering relative to delayed A2DP data has been established. It is
+unsafe to infer a PCM cut solely from this message or a changed UID.

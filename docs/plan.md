@@ -80,8 +80,14 @@ phone round trip before predicting audible pause latency.
 [WinPlay stop controls](lab.md#which-messages-stop-winplay) verified
 two operation-5 paths. The isolated pause and track commands kept the
 headers queued. The lab-only discard also had to clear partial PCM.
-Confirm an actual track boundary and callback ordering before considering
-a firmware change. No new package.
+[Start and callback probes](lab.md#is-an-avdtp-start-a-reliable-track-boundary)
+show a conditional operation-5 route. The [stereo probe](lab.md#track-change-notification-and-two-stereo-markers)
+confirms AVRCP event 2 reaches Blue.exe. Old frames survived the event.
+A logical track change still has no verified PCM timing boundary.
+A duplicate WOM_DONE can corrupt the queue count; premature refill can
+restart before old callbacks drain. Establish peer boundaries, callback
+ownership and synchronization before considering a firmware change.
+No new package.
 
 ## ISO conversion (2026-12-29)
 
