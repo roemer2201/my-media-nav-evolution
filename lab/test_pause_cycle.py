@@ -9,8 +9,9 @@ from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
-from pause_cycle import (FRAMES, HEADERS, MESSAGE, NEW, OLD, PARTIAL, SITES, LOCK, PauseProbe, RepeatedSuccess,
-                         accepted, check_lock_sites, check_restart, cycle, drain, payload, refill)
+from pause_cycle import (PCM, FRAMES, HEADERS, MESSAGE, NEW, OLD, PARTIAL, SITES, LOCK, PauseProbe, RepeatedSuccess,
+                         accepted, check_lock_sites, check_restart, cycle, drain, full_ring, in_flight, payload,
+                         refill, stall_producer, transport)
 
 ACCEPT = (2, [(28, 9, 0, 1, MESSAGE + 8, 0)], [(2, 0x8066, 0x3070901, 0)])
 REJECT = (2, [(28, 9, 17, 1, MESSAGE + 8, 49)], [])
@@ -141,11 +142,94 @@ class PauseTests(unittest.TestCase):
             if fault != "return":
                 retry.restart.side_effect = RepeatedSuccess
             with patch("pause_cycle.drain"), patch("pause_cycle.refill"), patch("pause_cycle.paused"), \
+                    patch("pause_cycle.transport"), patch("pause_cycle.in_flight"), patch("pause_cycle.full_ring"), \
                     patch("pause_cycle.payload", return_value=(b"" if fault == "mixed" else OLD * 1024) + NEW * FRAMES):
-                report = cycle(Mock(side_effect=[primary, early, mixed, retry]), 5, 48000)
+                report = cycle(Mock(side_effect=[primary, early, mixed, retry, Mock(), Mock(), Mock()]), 5, 48000)
             self.assertEqual(report["modeled_tail_ms"], 533.438)
         replay(None)
         for fault in ("duplicate", "mixed", "retry", "return"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                replay(fault)
+
+    @patch("pause_cycle.prime")
+    @patch("pause_cycle.request")
+    def test_media_reaches_decoder_only_before_accepted_suspend(self, request, prime):
+        def replay(fault):
+            p = Mock(events=deque(), responses=[], posts=[], LABEL=9, HANDLE=17)
+            p.word.side_effect = [0x10f2dc, 0x10f328, 0x10f2dc]
+            p.cpu.mem_read.return_value = bytes([2])
+            p.state.side_effect = [(3, 3, True, 4096), (1, 1, False, 4096)]
+            def invoke(pc, *args):
+                if pc == 0x1c670:
+                    p.responses.extend((REJECT if fault == "reject" else ACCEPT)[1])
+                    p.posts.extend(ACCEPT[2])
+                if pc == 0x27028 and fault != "reset":
+                    p.events.extend([("waveOutReset", 3), ("waveOutPause", 3)])
+            p.invoke.side_effect = invoke
+            decoder = [0x19694, (0x25130, PCM)]
+            release = [0x19694, (0x855a4, PCM + int(fault == "pointer"))]
+            observations = [release if fault == "before" else decoder, decoder if fault == "after" else release]
+            with patch("pause_cycle.media_indication", side_effect=observations):
+                self.assertEqual(transport(p, 3, 48000)["suspended"], "release_entry")
+            self.assertEqual(p.complete.call_count, 2)
+            self.assertNotIn(0x18354, [c.args[0] for c in p.invoke.call_args_list])
+        replay(None)
+        for fault in ("reject", "before", "after", "pointer", "reset"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                replay(fault)
+
+    def test_preemption_needs_exact_pc_length_and_unlocked_producer(self):
+        for pc, depth, length in ((0x27250, 0, 24580), (0x27254, 0, 24580),
+                                  (0x27250, 1, 24580), (0x27250, 0, 0)):
+            p = Mock(depth=depth)
+            p.cpu.reg_read.side_effect = [pc, length]
+            if pc == 0x27250 and depth == 0 and length == 24580:
+                self.assertIs(stall_producer(p), p.cpu.context_save.return_value)
+            else:
+                with self.assertRaisesRegex(ValueError, "preemption"):
+                    stall_producer(p)
+                p.cpu.context_save.assert_not_called()
+            p.cpu.hook_del.assert_called_once_with(p.cpu.hook_add.return_value)
+
+    @patch("pause_cycle.prime")
+    @patch("pause_cycle.stall_producer")
+    @patch("pause_cycle.request")
+    def test_producer_can_publish_after_zero_pending_and_clear(self, request, stall, prime):
+        def replay(fault):
+            p = Mock(depth=0, events=deque())
+            p.indicate.return_value = REJECT if fault == "reject" else ACCEPT
+            p.state.side_effect = [(3, 3, True, 4096), (0, int(fault == "pending"), False, 4096),
+                                   (0, 0, False, 4096 if fault == "partial" else 0), (1, 1, False, 0)]
+            def resume():
+                p.put.assert_called_once_with(PARTIAL, 0)
+                p.cpu.context_restore.assert_called_once_with(stall.return_value)
+                if fault != "write":
+                    p.events.append(("waveOutWrite", 1))
+            p.resume.side_effect = resume
+            with patch("pause_cycle.payload", return_value=(NEW if fault == "marker" else OLD) * 6145):
+                self.assertEqual(in_flight(p, 3, 48000)["old_frames_submitted_after_clear"], 6145)
+            p.invoke.assert_called_once_with(0x18354)
+            p.stop_output.assert_called_once_with()
+        replay(None)
+        for fault in ("reject", "pending", "partial", "write", "marker"):
+            with self.subTest(fault=fault), self.assertRaises(ValueError):
+                replay(fault)
+
+    @patch("pause_cycle.prime")
+    def test_full_ring_needs_unlocked_store_and_changed_queued_data(self, prime):
+        def replay(fault):
+            p = Mock(events=deque(), depth=int(fault == "locked"))
+            p.state.side_effect = [(25, 25, True, 0), (25, 25 if fault == "count" else 0, True, 4096)]
+            def submit(*args):
+                if fault != "site":
+                    p.cpu.hook_add.call_args.args[1]()
+            p.invoke.side_effect = submit
+            tail = (OLD if fault == "data" else NEW) * 1024 + OLD * (FRAMES - 1024)
+            with patch("pause_cycle.payload", side_effect=[OLD * FRAMES, tail]):
+                self.assertEqual(full_ring(p, 44100)["queued_frames_overwritten"], 1024)
+            p.cpu.hook_del.assert_called_once_with(p.cpu.hook_add.return_value)
+        replay(None)
+        for fault in ("locked", "count", "data", "site"):
             with self.subTest(fault=fault), self.assertRaises(ValueError):
                 replay(fault)
 
