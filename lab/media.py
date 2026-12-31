@@ -46,6 +46,7 @@ class Disk:
     def __init__(self, stream):
         self.stream = stream
         self._private = None
+        self.write_audit = None
         length = os.fstat(stream.fileno()).st_size
         self.sectors = length // SECTOR
         if length % SECTOR or not 0 < self.sectors <= 0xffffffff:
@@ -74,6 +75,8 @@ class Disk:
         if tail or not (0 < count <= 65535 and 0 <= start <= self.sectors - count):
             raise ValueError("USB write outside image or incomplete sector")
         self._private[start * SECTOR:(start + count) * SECTOR] = data
+        if self.write_audit is not None:
+            self.write_audit.record(start, count)
 
     def read(self, start, count):
         if not (0 <= count <= 65535 and 0 <= start <= self.sectors - count):
@@ -193,7 +196,9 @@ def convert_iso(source, target, progress=None):
 
 
 @contextmanager
-def open_disk(path, *, progress=None, session_writes=False):
+def open_disk(path, *, progress=None, session_writes=False, write_regions=False):
+    if write_regions and (path is None or not session_writes):
+        raise ValueError("USB write region audit requires a private writable disk")
     if path is None:
         yield None
         return
@@ -209,4 +214,7 @@ def open_disk(path, *, progress=None, session_writes=False):
         disk = Disk(source)
         if session_writes:
             disk._private = stack.enter_context(private_map(source))
+        if write_regions:
+            from fat_audit import WriteAudit
+            disk.write_audit = WriteAudit(disk)
         yield disk

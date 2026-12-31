@@ -189,6 +189,44 @@ unchanged. This establishes USB writes during the original utilities'
 startup even on an empty stick. A complete map update, the purpose of
 every write and the normal in-car workflow remain unverified.
 
+#### Where the sync utilities write
+
+The opt-in `--usb-write-regions` switch requires `--usb-session-writes`
+and adds an aggregate `write_regions` object to each stick report.
+It counts successful sector writes, including repetitions, against the
+initial FAT32 BPB: reserved area, each FAT copy, reachable directory
+clusters, other data-area sectors and outside-volume sectors. It reads
+only the boot record, active FAT and reachable directory metadata at
+report time. It does not record filenames, regular file contents,
+individual sector addresses or a payload trace. Newly freed or deleted
+directories may be classified as data/unidentified at a later sample;
+this is not exact historical file attribution. The diagnostic bounds
+distinct sector tracking and directory traversal; the report exposes
+untracked writes, incomplete directory scans and changed initial layout.
+
+**Extended 9.1.3 control.** The same separate Explorer launches were
+observed through refresh 20000, with an empty 64 MiB one-sector-per-
+cluster FAT32 volume. Both FATs had 1017 sectors; reserved sectors 32
+and the data area began at 2066. Counts include repeats.
+
+| Utility | At 7100 | At 11000 | At 15000 | At 20000 |
+|---|---:|---:|---:|---:|
+| synctool | 1618 | 4636 | 7673 | 8396 |
+| synctool_update | 11 | 11 | 11 | 11 |
+
+| Utility | FAT 1 | FAT 2 | Directory | Data or unidentified | Distinct sectors |
+|---|---:|---:|---:|---:|---:|
+| synctool | 767 | 767 | 3055 | 3807 | 775 |
+| synctool_update | 1 | 1 | 5 | 4 | 4 |
+
+The first/last completed writes in the local probe were ticks
+236792/595768 for synctool, 183440/183928 for synctool_update.
+At tick 722944/722880 respectively there were no further writes.
+The observed activity therefore settled within the observation window;
+a later write or a completed map update is not ruled in or out.
+The source SHA-256 remained unchanged in both sessions.
+No file contents were collected.
+
 ### Guest I2S audio
 
 Add `--guest-audio` to an interactive `desktop` or to `services --micom boot

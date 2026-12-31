@@ -103,6 +103,8 @@ def run(parser, args):
         parser.error("--usb is for desktop or services --micom boot or boot-poll only")
     if args.usb_session_writes and args.usb is None:
         parser.error("--usb-session-writes requires --usb")
+    if args.usb_write_regions and not args.usb_session_writes:
+        parser.error("--usb-write-regions requires --usb-session-writes")
     hub = args.usb_hub or args.usb_second is not None
     if hub and (cmd != "desktop" or args.usb is None):
         parser.error("--usb-hub and --usb-second require desktop with --usb")
@@ -125,6 +127,8 @@ def run(parser, args):
         media_options = {"progress": None if args.silent else report_progress}
         if args.usb_session_writes:
             media_options["session_writes"] = True
+        if args.usb_write_regions:
+            media_options["write_regions"] = True
         with open_storage(args.storage) as storage, open_disk(args.usb, **media_options) as disk:
             if cmd in ("launcher", "services"):
                 interactive = args.window
@@ -235,6 +239,8 @@ def main():
     parser.add_argument("--usb-session-writes", action=argparse.BooleanOptionalAction,
                         default=env("MEDIANAV_LAB_USB_SESSION_WRITES") == "1",
                         help="MEDIANAV_LAB_USB_SESSION_WRITES=1: allow temporary guest writes on all USB disks")
+    parser.add_argument("--usb-write-regions", action="store_true",
+                        help="report completed USB writes by FAT32 region (requires private writes)")
     parser.add_argument("--usb-hub", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_USB_HUB") == "1",
                         help="MEDIANAV_LAB_USB_HUB=1: connect --usb via a two-port hub (desktop)")
     parser.add_argument("--usb-second", type=Path, default=env("MEDIANAV_LAB_USB_SECOND"),
