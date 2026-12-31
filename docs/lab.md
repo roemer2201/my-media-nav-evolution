@@ -1491,6 +1491,26 @@ It neither replaces the installed navigation program nor measures the
 physical unit. Standalone CE compilation uses the same build command as
 the other examples with `--input lab/apps/Farbjagd.c`.
 
+#### DOOM on the emulator PC
+
+Use a locally installed [Chocolate Doom](https://www.chocolate-doom.org/)
+and your own compatible IWAD. Enable the extra row by adding
+`MEDIANAV_LAB_DOOM_IWAD="/absolute/path/to/DOOM.WAD"` to the Nav menu
+command above, or pass `--doom-iwad /absolute/path/to/DOOM.WAD` on the CLI.
+The launcher checks the local archive header and directory bounds.
+It looks for chocolate-doom on PATH or in /usr/games. Only an explicit
+tap starts a process. No game, music or engine is distributed here.
+
+Open Nav, then DOOM. Play in the separate PC window with the engine's
+normal keyboard and mouse controls. CE and lab audio pause. Closing
+the game returns to the menu. Closing the emulator leaves the separate
+game under your control. The engine is invoked with
+[`-iwad`, `-window`, `-nomusic`](https://www.chocolate-doom.org/wiki/index.php/Command-line_arguments).
+Do not use the game process as a CE performance test. Neither its memory
+nor its audio passes through the emulated board. The guest has no
+installed port. A native MIPS CE build, available memory under LG,
+display throughput, touch controls and the real device remain untested.
+
 ### Navigation startup observation
 
 A separate test used an unmodified copy of the update's `Storage Card4/NNG`
