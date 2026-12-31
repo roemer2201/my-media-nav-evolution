@@ -6,6 +6,7 @@ import re
 import stat
 import struct
 import tempfile
+import threading
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
@@ -86,24 +87,42 @@ class Disk:
         return data
 
 
+_space_lock = threading.Lock()
+_space_threads = threading.local()
+_space_users = 0
+
+
 @contextmanager
 def keep_spaces():
-    """Let pyfatfs store names such as "LIED 1.MP3".
+    """Only ISO writers need long entries for spaced short names.
 
-    It takes them for valid short names and refuses a long name, although
-    its own short name drops the space.
+    pyfatfs drops spaces from the alias but refuses the long entry.
+    Share one wrapper across overlapping conversions, including nested
+    callbacks. Other threads still use the original validation rules.
     """
     from pyfatfs.EightDotThree import EightDotThree
-    original = EightDotThree.is_8dot3_conform
+    global _space_users, _space_original
+    with _space_lock:
+        if not _space_users:
+            _space_original = vars(EightDotThree)["is_8dot3_conform"]
+            original = EightDotThree.is_8dot3_conform
 
-    def conform(name, *args, **kwargs):
-        return " " not in name and original(name, *args, **kwargs)
+            def conform(entry_name, *args, **kwargs):
+                if getattr(_space_threads, "depth", 0) and " " in entry_name:
+                    return False
+                return original(entry_name, *args, **kwargs)
 
-    EightDotThree.is_8dot3_conform = staticmethod(conform)
+            EightDotThree.is_8dot3_conform = staticmethod(conform)
+        _space_users += 1
+        _space_threads.depth = getattr(_space_threads, "depth", 0) + 1
     try:
-        yield conform
+        yield EightDotThree.is_8dot3_conform
     finally:
-        EightDotThree.is_8dot3_conform = staticmethod(original)
+        with _space_lock:
+            _space_threads.depth -= 1
+            _space_users -= 1
+            if not _space_users:
+                EightDotThree.is_8dot3_conform = _space_original
 
 
 def convert_iso(source, target, progress=None):

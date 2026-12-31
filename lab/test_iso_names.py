@@ -1,8 +1,10 @@
 """Data discs whose file names pyfatfs refuses or mixes up. No firmware needed."""
+from concurrent.futures import ThreadPoolExecutor
 import io
 import sys
 import tempfile
 import unittest
+from threading import Event
 from pathlib import Path
 from unittest.mock import patch
 
@@ -53,6 +55,29 @@ class NameTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "cannot convert"):
                 with open_disk(self.path):
                     pass
+
+    def test_overlapping_conversions_restore_original_and_isolate_builders(self):
+        from pyfatfs.EightDotThree import EightDotThree
+        original = vars(EightDotThree)["is_8dot3_conform"]
+        inside, finish = Event(), Event()
+
+        def other_conversion():
+            with keep_spaces():
+                inside.set()
+                self.assertTrue(finish.wait(5))
+                return EightDotThree.is_8dot3_conform("A B.TXT")
+
+        with ThreadPoolExecutor(1) as pool:
+            try:
+                with keep_spaces():
+                    self.assertTrue(pool.submit(lambda: EightDotThree.is_8dot3_conform("A B.TXT")).result(5))
+                    future = pool.submit(other_conversion)
+                    self.assertTrue(inside.wait(5))
+                self.assertTrue(EightDotThree.is_8dot3_conform(entry_name="A B.TXT"))
+            finally:
+                finish.set()
+            self.assertFalse(future.result(5))
+        self.assertIs(vars(EightDotThree)["is_8dot3_conform"], original)
 
     def test_library_is_unchanged_afterwards(self):
         from pyfatfs.EightDotThree import EightDotThree
