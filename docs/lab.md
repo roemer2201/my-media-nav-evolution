@@ -1967,3 +1967,70 @@ Only the private reset, drain and explicit partial-count clear yielded
 No sample timestamp, proof of subscription on a particular phone or
 ordering relative to delayed A2DP data has been established. It is
 unsafe to infer a PCM cut solely from this message or a changed UID.
+
+#### Pause after an accepted Suspend
+
+The `pause_trials` section of `blue-timing` runs the pinned 9.1.3 Blue.exe
+at the selected rate. This isolated MIPS experiment has no CE kernel,
+phone, real wave driver or simultaneous threads. It writes no executable
+or update. It models what would happen **after** a successful incoming
+Suspend. A remote command alone gives no such guarantee.
+
+**Observed code and calls.** The handler called at 0x1c8fc accepts a
+matching Suspend (stream 3 to 2, response 0x1c, result 0, UI post
+0x3070901). It does not reset output. A repeat returns 0x31 without a
+second post. The WinPlay table at 0x10f328 has Stop at +0x20 and the
+PCM filter at +0x24. The experiment records Enter/LeaveCriticalSection
+on 0x10ff3c at selected sites. The calls are modeled, with no exclusion
+provided by the emulator.
+
+| Execution path | Inside 0x10ff3c | Outside in this trace |
+|---|---|---|
+| PCM filter 0x27110 | Select slot, initialize +0x330/+0x334 at 0x266a8/0x266ac, increment pending byte +5 at 0x272b4 | Copy at 0x271fc, grow partial at 0x27250, clear at 0x27360 and advance slot +6 at 0x2736c |
+| Message thread 0x266cc, passed to CreateThread at 0x26aac | WOM_DONE clears header state, decrements +5 at 0x26788, pauses on zero | GetMessageW waits outside the lock |
+| Filter lifecycle | Close calls waveOutClose under the lock | Stop clears playing at 0x27050. Close clears +5 and +0x334 at 0x26eac and 0x26eb8 after leaving |
+
+The callback has an explicit thread entry. The filter caller produces
+PCM. The trace cannot assign fixed CE thread IDs to the producer and
+transport handlers or prove they serialize. The lock does not cover
+the complete copy and submit sequence.
+
+**Simulation.** Only after acceptance the harness calls the input gate
+at 0x18354 and Stop at 0x27028. It returns all but one old header, then
+offers 5121 new stereo frames. The gate drops them. With no gate the
+next header includes 1024 old frames followed by those 5121 new ones.
+Even after the final valid callback, 4096 partial bytes remain. The
+harness clears their count while idle. Start at 0x1aca0 with +0x11c set
+runs the existing Stop/Close/Open/Start path, including a request to
+terminate the old callback thread in this fixture. A successful response,
+both UI posts, both gates, 25 prepared headers and fresh stereo markers
+are checked before accepting the measured restart threshold.
+
+This result depends on the modeled API returns. At 0x26dec a successful
+unprepare repeats the same header. Returning zero once then 34 on the
+repeat lets the procedure advance. Returning zero every time reaches
+our stop on the third call for header zero, before a Start response.
+Real driver behavior and thread termination timing are unknown.
+
+| Build | Queued audio at 48 kHz | At 44.1 kHz | Driver / guest after one duplicate on a reused header |
+|---|---:|---:|---:|
+| BT11 | 1173.56 ms | 1277.35 ms | 11 / 10 |
+| BT5 | 533.44 ms | 580.61 ms | 5 / 4 |
+| BT3 | 320.06 ms | 348.37 ms | 3 / 2 |
+
+The table assumes exactly the threshold number of full, unplayed
+5121-frame headers at Suspend. This is potential tail removal and also
+the time needed to refill at normal cadence. It excludes time to
+Suspend, reset, driver buffering, lost early frames and any stall.
+There is no guaranteed millisecond saving on a radio.
+
+**Decision.** A small Pause patch is unsafe on this evidence. A duplicate
+before the last real completion makes the guest count zero with one old
+header still owned by the driver. After reopen an old completion can
+decrement a new queue using the same address despite a changed handle.
+These are injected negative controls. A design would need to serialize
+PCM producers, drain or retire the callback thread with a bounded failure
+path, distinguish header generations and decide how to handle early data.
+For track changes BT5 remains a tested startup/refill compromise. It does
+not limit a running queue or discard stale PCM. A track notification
+still gives no verified audio boundary.

@@ -84,10 +84,11 @@ headers queued. The lab-only discard also had to clear partial PCM.
 show a conditional operation-5 route. The [stereo probe](lab.md#track-change-notification-and-two-stereo-markers)
 confirms AVRCP event 2 reaches Blue.exe. Old frames survived the event.
 A logical track change still has no verified PCM timing boundary.
-A duplicate WOM_DONE can corrupt the queue count; premature refill can
-restart before old callbacks drain. Establish peer boundaries, callback
-ownership and synchronization before considering a firmware change.
-No new package.
+The [accepted Suspend simulation](lab.md#pause-after-an-accepted-suspend)
+traced the callback lock, a partial block outside it and both false
+drain and post-reopen duplicate cases. Do not ship a small reset patch.
+Investigate thread retirement, driver unprepare behavior and producer
+synchronization. BT5 changes refill only. No package or device test.
 
 ## Local image configuration
 

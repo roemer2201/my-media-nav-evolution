@@ -393,6 +393,7 @@ def measure(data, rate=48000, delay_ms=0, gap_ms=350, *, appmain=None):
     """One regular and one interrupted stream per build, plus a direct stop."""
     if rate not in (44100, 48000) or not 0 <= delay_ms <= 100 or not 0 <= gap_ms <= 5000:
         raise ValueError("expected 44100/48000 Hz, peer delay 0..100 ms and gap 0..5000 ms")
+    from pause_cycle import pause_trials
     from track_boundary import boundary_trials
     builds = {}
     for gap in dict.fromkeys((0, gap_ms)):
@@ -409,7 +410,8 @@ def measure(data, rate=48000, delay_ms=0, gap_ms=350, *, appmain=None):
         builds[f"BT{threshold}"]["remote_suspend"] = suspend_trial(player, threshold, appmain)
     return {"synthetic_peer": True, "clock": "PCM frames, no radio, UI or speaker timing",
             "rate_hz": rate, "peer_delay_ms": delay_ms, "frames_per_block": FRAMES,
-            "variants": builds, "stop_trials": stop_trials(data), "boundary_trials": boundary_trials(data)}
+            "variants": builds, "stop_trials": stop_trials(data), "boundary_trials": boundary_trials(data),
+            "pause_trials": pause_trials(data, rate)}
 
 
 # Stop after the filter call and before the subsequent close. The remaining

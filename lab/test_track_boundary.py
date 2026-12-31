@@ -84,7 +84,7 @@ class BoundaryTests(unittest.TestCase):
             source = Path(work) / "Blue.exe"
             source.write_bytes(b"fixture")
             with patch.dict(os.environ, {}, clear=True), patch("latency.players", return_value={}), \
-                    patch("latency.stop_trials", return_value={}), \
+                    patch("latency.stop_trials", return_value={}), patch("pause_cycle.pause_trials", return_value={}), \
                     patch("track_boundary.boundary_trials", return_value={"safe_track_boundary_proven": False}) as run, \
                     patch.object(sys, "argv", ["main.py", "blue-timing", "--input", str(source)]), \
                     patch("main.json.dumps", return_value="") as output, patch("builtins.print"):
