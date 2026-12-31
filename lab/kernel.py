@@ -103,7 +103,7 @@ class Kernel:
         return exports
 
     def trace(self, budget=None, *, target="boot", verbose=False, disk=None, view=None, capture=None,
-              storage=None, micom=None, capture_com2=None, audio=None):
+              storage=None, micom=None, capture_com2=None, audio=None, resume_trace=None):
         """Stop at an observed startup milestone or trace to a fault or limit."""
         if self.digest != NK_SHA256:
             raise ValueError("unknown NK.bin SHA-256, refusing to execute as 9.1.3")
@@ -123,6 +123,8 @@ class Kernel:
         full_board = launcher or target == "desktop"
         if audio is not None and not (target == "desktop" or micom in BOOT_MODES):
             raise ValueError("guest audio requires desktop or services with LG boot")
+        if resume_trace is not None and not (target == "services" and micom in BOOT_MODES and audio is not None):
+            raise ValueError("LG resume trace requires services with LG boot and guest audio")
         extended = target != "boot"
         if budget is None:
             if full_board:
@@ -150,6 +152,8 @@ class Kernel:
             board = DesktopBoard(cpu, stop, disk, view, storage, profile=target)
             if audio is not None:
                 board.audio = Output(audio)
+            if resume_trace is not None:
+                resume_trace.attach(cpu, board)
             if hasattr(view, "bind_report"):
                 view.bind_report(board.report)
             board.com2.capture = capture_com2
@@ -237,6 +241,8 @@ class Kernel:
                   "uart": output.decode("ascii", "replace"), "os_booted": False}
         if full_board:
             report.update(board.report())
+            if resume_trace is not None:
+                report["lg_resume_trace"] = resume_trace.report(board)
             if target == "services":
                 report["micom_timeout_lines"] = sum(
                     line.startswith("CCmd::") and "TIMEOUT" in line for line in report["uart"].splitlines()
