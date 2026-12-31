@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 os.environ["SDL_VIDEODRIVER"] = os.environ["SDL_AUDIODRIVER"] = "dummy"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -76,6 +76,33 @@ class LaunchTests(unittest.TestCase):
             gesture(DOOM.center)
             self.assertFalse(view(FRAME, guest))
             self.assertEqual(guest, [])
+
+    def test_lab_audio_pauses_during_the_game_and_always_resumes(self):
+        for failure in (None, RuntimeError("engine")):
+            with self.subTest(failure=failure), patch("navmenu.compile_app"), \
+                    patch("navmenu.has_home", return_value=True), patch("doom_launcher.play") as run:
+                view = NavWindow(None, doom=("engine",))
+                self.addCleanup(view.close)
+                with patch("navmenu.pg.mixer") as mixer:
+                    def play(command, pygame):
+                        self.assertEqual(mixer.method_calls[-2:], [call.pause(), call.music.pause()])
+                        mixer.unpause.assert_not_called()
+                        if failure:
+                            raise failure
+                        return "back"
+
+                    run.side_effect = play
+                    gesture((400, 330))
+                    gesture(DOOM.center)
+                    gesture((700, 51))
+                    if failure:
+                        with self.assertRaises(RuntimeError):
+                            view(FRAME, [])
+                        pg.event.clear()
+                    else:
+                        self.assertTrue(view(FRAME, []))
+                    mixer.unpause.assert_called_once_with()
+                    mixer.music.unpause.assert_called_once_with()
 
     def test_cli_profiles_and_kernel_view(self):
         from test_lab import printer
