@@ -82,6 +82,27 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(free * part["cluster_bytes"], result["built"]["actual_free_bytes"][name])
                 self.assertGreaterEqual(free * part["cluster_bytes"], part["estimated_free_bytes"])
 
+    def test_real_short_names_survive_generated_aliases_in_both_sources(self):
+        from pyfatfs.PyFatFS import PyFatFS
+        nested = self.card / "Music"
+        nested.mkdir()
+        args = []
+        for name in ("Long name one.mp3", "LONGNAM.MP3", "My File.mp3", "MYFILE.MP3"):
+            source = self.work / name
+            source.write_bytes(name.encode())
+            (nested / name).write_bytes(source.read_bytes())
+            args.extend(["--add", str(source)])
+        self.assertTrue(self.run_config(*args)[1]["ready"])
+        status, result = self.run_config(*args, "--build")
+        self.assertEqual(status, 0, result)
+        with open_storage(self.output) as image:
+            for index, folder in enumerate(("/Music/", "/LabApps/")):
+                offset = partitions(image)[index][0] * SECTOR
+                with PyFatFS(str(self.output), offset=offset, read_only=True) as fat:
+                    for name in args[1::2]:
+                        leaf = Path(name).name
+                        self.assertEqual(fat.readbytes(folder + leaf), leaf.encode())
+
     def test_preview_rejects_names_the_builder_cannot_store(self):
         # "ready" must not promise a build that fails on a file name.
         for name, ready in (("MY FILE.MP3", False), ("A B", False), ("n" * 128, False),

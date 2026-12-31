@@ -561,7 +561,10 @@ lab/.venv/bin/python -I lab/image_config.py --input "$ROOT" \
   `\Storage Card2\LabApps`. Open them manually from My Device in the
   desktop profile. The MP3 sample needs a separate USB stick containing
   `TONE16.MP3`. Repeated `--add FILE` copies extra regular files by
-  basename. Existing LabApps directories are never overwritten.
+  basename. The builder reserves literal short names before creating
+  aliases in both input directories and LabApps. Rename spaced upper-case
+  8.3 names or names over 127 UTF-16 code units before building.
+  Existing LabApps directories are never overwritten.
 - Nav menu, guest audio and temporary USB writes are host options in
   the returned launch command. USB writes require `--usb PATH`. Use a
   clean lab environment and build the board library with

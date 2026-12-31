@@ -45,11 +45,17 @@ def open_storage(path):
         yield image
 
 
+def needs_alias(name):
+    """Reserve literal FAT short names before pyfatfs generates aliases."""
+    from pyfatfs.EightDotThree import EightDotThree
+    return not EightDotThree.is_8dot3_conform(name)
+
+
 def populate(volume, folder, prefix=""):
     """Copy only regular files from this volume. Preserve empty directories."""
     seen = set()
     count = 0
-    for entry in sorted(folder.iterdir()):
+    for entry in sorted(folder.iterdir(), key=lambda p: (needs_alias(p.name), p.name)):
         name = entry.name
         target = prefix + "/" + name
         if not valid_leaf(name) or name.casefold() in seen:
@@ -138,7 +144,8 @@ def build_storage(root, output, *, additions=None, reserve=0):
                         if volume.exists("/LabApps"):
                             raise ValueError("LabApps directory already exists")
                         volume.makedir("/LabApps")
-                        for leaf, source in additions.items():
+                        for leaf in sorted(additions, key=needs_alias):
+                            source = additions[leaf]
                             target = "/LabApps/" + leaf
                             if not valid_leaf(leaf) or volume.exists(target):
                                 raise ValueError("invalid or duplicate lab application")
