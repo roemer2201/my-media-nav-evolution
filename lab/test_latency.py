@@ -260,6 +260,18 @@ class ModelTests(unittest.TestCase):
                                    ("System/Blue.exe", "System/AppMain.exe"))
         report = measure(data, appmain=app)
         results = report["variants"]
+        boundary = report["boundary_trials"]
+        self.assertFalse(boundary["safe_track_boundary_proven"])
+        for n in (11, 5, 3):
+            evidence = boundary["variants"][f"BT{n}"]
+            signals = evidence["notifications"]
+            self.assertEqual(signals["changed"]["primitive"], "0x821e")
+            self.assertEqual(signals["stereo_notification"]["old_frames"], 1024)
+            self.assertEqual(signals["stereo_explicit_clear"]["old_frames"], 0)
+            self.assertFalse(evidence["suspended_1_restart_0"]["reset_requested"])
+            self.assertTrue(evidence["suspended_1_restart_1"]["reset_requested"])
+            self.assertEqual(evidence["early_refill"]["guest_pending_after_empty_duplicate"], 255)
+            self.assertEqual(evidence["late_duplicate"]["guest_pending_after_duplicate"], 24)
         for n in (11, 5, 3):
             r = results[f"BT{n}"]
             stops = report["stop_trials"][f"BT{n}"]
