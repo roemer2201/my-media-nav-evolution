@@ -1,7 +1,17 @@
 # Plan, decisions and open points
 
-See the [2026-12-30 handoff](next-session.md) for the reviewed baseline,
+See the [session handoff](next-session.md) for the reviewed baseline,
 open PRs, test commands and next experiments.
+
+## Experiment plans
+
+Keep new plans in `docs/` with descriptive names. Link them here.
+
+- [Bluetooth latency](plan-bluetooth-latency.md)
+- [CE audio output](plan-ce-audio.md)
+- [Session-only USB writes](plan-usb-session-writes.md)
+- [WinPlay stop](plan-winplay-stop.md)
+- [Optional Nav menu](plan-nav-menu.md)
 
 ## Goal
 Reduce the A2DP start buffering in Blue.exe of the Dacia Media Nav Evolution (first generation,

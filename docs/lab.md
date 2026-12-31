@@ -1,6 +1,6 @@
 # Media Nav Evolution lab
 
-See the [2026-12-30 handoff](next-session.md) for the reviewed baseline,
+See the [session handoff](next-session.md) for the reviewed baseline,
 open PRs, test commands and next experiments.
 
 See the [lab plan](lab-plan.md) for the original scope.
