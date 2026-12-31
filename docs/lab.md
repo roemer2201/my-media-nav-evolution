@@ -425,11 +425,11 @@ did not call Run. Other routes exist. A 0x6c request for play can take
 global +0x1c is set. Timer 1007 can reach 0x20540 if saved state is zero.
 Neither explains a resume while the saved state remains 1.
 
-**Open.** AppMain 0xce300 tests object +8 for 1 at 0xce318 and global
+**Late-tap control.** AppMain 0xce300 tests object +8 for 1 at 0xce318 and global
 +0x21cc for zero at 0xce32c. The direct callers at 0xce0f4 and 0xd3308
-were also absent in the trace. The missing message and a sufficient
-isolated path are known. The UI transition that would issue it and
-successful live playback remain unproven. No prompt was answered.
+were also absent in the trace. For a successful control see the
+[first home refresh](#natural-lg-resume-on-the-first-home-refresh).
+No prompt was answered.
 
 #### Passive AppMain source trace
 
@@ -560,7 +560,66 @@ or graph Run. PCM frames remained zero through refresh 3200.
 **Hypothesis to verify.** An ordinary USB selection followed by a
 guest-managed ACC-off save could preserve mode 2 on the next boot.
 Closing the lab window did not exercise that transition. Verify it
-only with naturally produced state. No successful LG playback is claimed.
+only with naturally produced state.
+
+#### Natural LG resume on the first home refresh
+
+The normal UI also has a route to playback with **initial mode 1**.
+In a fresh private boot of 9.1.3, the direct stick held a single
+four-second, 997 Hz MP3. The only input was one Media tap (395, 179),
+down on the first verified English home image and up seven refreshes
+later. The synthetic peer used the unchanged boot-poll profile. No
+settings file, IPC command or extra device reply was supplied.
+
+| Tick | Full trace with the early tap |
+|---:|---|
+| 146496 | First home image, Media down |
+| 151532 | Top mode 1, saved source cleared |
+| 181538 | Request for source 2 |
+| 182289 | Append mode 2, ACC-off flag zero |
+| 182309 | Branch at 0xd3854 sees zero at +0x6b8 |
+| 182320 | 0xd38a4 calls 0xce088, top mode 2 reaches 0xce300 |
+| 182329 | AppMain sends virtual resume |
+| 182336, 182338 | MgrUSB receives external 0x6f and internal 0x6e |
+| 182365 | MgrUSB calls graph Run at 0x11504 |
+| 186802 | Run returns, before the later pause |
+| 201735 | AppMain sends virtual pause |
+
+The second route uses the **new** top of the stack. It does not need
+the saved source to equal 2. Selecting Media early did not put 2
+on the stack before 0x127110. In the late-tap control (490/497)
+the push occurred at 182994 and virtual pause followed at 183040.
+A separate late-attach control connected the test stick at refresh
+390 and tapped at 490/497. The insertion check at 150971 was zero.
+The stick received 1152 sector reads, with no observed request for
+mode 2. Neither control produced PCM through refresh 3200.
+
+To reproduce the early tap, use a fresh lab image with no saved
+MgrSys.cfg and the same environment variables as for the board tests.
+The following optional check needs the board library and FFmpeg.
+It creates a temporary FAT32 stick, observes the original executable
+sites and checks the guest I2S output in memory.
+
+```sh
+LIBUNICORN_PATH="$PWD/lab/.venv/board" \
+  MEDIANAV_LAB_TEST_IMAGE="${ROOT}/Storage Card" \
+  MEDIANAV_LAB_TEST_STORAGE="$MMC" \
+  lab/.venv/bin/python -I lab/lg_playback_check.py -v
+```
+
+In two independent boots with the reduced observer the call was at
+182362, its return value was 1 at 186801 and the nonnegative branch
+at 0x11548 ran at 201462. All 178560 stereo frames at 44100 Hz came
+after the call, including 177 non-silent buffers out of 180. The
+test requires 3.8 to 4.2 seconds and checks the level and frequency
+(994 to 1000 positive crossings per second) in each channel over
+two steady one-second windows. It rejects the same tone played
+entirely before Run. No PCM or firmware files are retained by the test.
+
+This confirms guest LG playback for this timing and fixture. The
+measurement starts at the Run call, not its return. It does not show
+automatic restoration of USB, identify the full timing window or
+test a physical speaker. No prompt was answered.
 
 ### Two high-speed sticks in Explorer
 
@@ -1308,7 +1367,8 @@ covers the first rendered menu only.
 This demonstrates one sufficient path on the virtual board. Whether a real
 MICOM would send this status after this poll, which other conditions can
 start AppMain, and which subsequent messages are required for normal use
-remain unknown. Bluetooth transport, GPS, tuner and LG playback are unverified.
+remain unknown. Bluetooth transport, GPS and tuner are unverified. For USB
+playback with boot-poll see the [early Media tap](#natural-lg-resume-on-the-first-home-refresh).
 
 #### Authentication key prompt
 

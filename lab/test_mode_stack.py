@@ -124,3 +124,33 @@ class ModeStackTests(unittest.TestCase):
             } | {
                 "MicomManager." + key: {"count": 1, "first_tick": i, "last_tick": i}
                 for i, (*_, key) in enumerate(manager, len(sites) + 1)})
+
+
+class PlaybackEvidenceTests(unittest.TestCase):
+    def test_only_the_tone_after_an_ordered_run_counts(self):
+        import math
+        import struct
+        from lg_playback_check import verified_playback
+        keys = ["AppMain.initial_mode_two.1", "AppMain.saved_source_clear", "AppMain.stack_append.2",
+                "AppMain.virtual_resume_send", "MgrUSB.virtual_resume_dispatch",
+                "MgrUSB.graph_run_call", "MgrUSB.graph_run_nonnegative"]
+        sites = {key: {"first_tick": i} for i, key in enumerate(keys)}
+        samples = (round(500 * math.sin(i * 997 * 2 * math.pi / 44100)) for i in range(44100))
+        tone = b"".join(struct.pack("<hh", x, x) for x in samples) * 4
+        silence = bytes(len(tone))
+        trace = {"sites": sites, "pcm_frames": 8 * 44100, "pcm_frames_after_first_run_call": 4 * 44100}
+        report = {"lg_resume_trace": trace, "guest_audio": {"rates_hz": [44100]}}
+        self.assertTrue(verified_playback(report, silence + tone))
+        self.assertFalse(verified_playback(report, tone + silence))
+        self.assertFalse(verified_playback(report, tone))
+        for key in keys:
+            with patch.dict(sites):
+                del sites[key]
+                self.assertFalse(verified_playback(report, silence + tone))
+        with patch.dict(sites, {keys[-1]: {"first_tick": 1}}):
+            self.assertFalse(verified_playback(report, silence + tone))
+        for after in (0, None, 9 * 44100):
+            with patch.dict(trace, pcm_frames_after_first_run_call=after):
+                self.assertFalse(verified_playback(report, silence + tone))
+        report["guest_audio"]["rates_hz"] = [48000]
+        self.assertFalse(verified_playback(report, silence + tone))

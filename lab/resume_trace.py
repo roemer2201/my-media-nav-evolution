@@ -80,7 +80,8 @@ IMAGES = {
         0x22478: ("virtual_resume_dispatch", None, None),
         0x1cf80: ("virtual_graph_wrapper", None, None),
         0x11504: ("graph_run_call", None, None),
-        0x1150c: ("graph_run_return", reg.UC_MIPS_REG_V0, (0,)),
+        0x1150c: ("graph_run_return", reg.UC_MIPS_REG_V0, (0, 1)),
+        0x11548: ("graph_run_nonnegative", None, None),
     }),
 }
 

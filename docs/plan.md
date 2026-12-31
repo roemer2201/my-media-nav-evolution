@@ -102,7 +102,7 @@ The [USB window startup](lab.md#usb-media-and-sound) now reports progress
 while preparing an ISO. The FAT writer still slows down in large directories.
 Keep the existing filename and size checks when optimizing it.
 
-## LG media (2026-12-30)
+## LG media (2026-12-31)
 
 The [MgrUSB experiment](lab.md#lg-media-indexing) confirmed discovery,
 two opens of a generated MP3, a successful read and the indexing-complete
@@ -114,8 +114,10 @@ mode 1 and a cleared saved source on both boots of one private MMC.
 The [mode stack trace](lab.md#where-the-initial-mode-comes-from)
 shows a missing MgrSys.cfg, fallback to mode 1 and a later Media push
 of 2 without a save. Static code ties persistence to ACC off and
-filters USB by insertion at boot. Verify a natural save and reload,
-then a natural Run with nonzero PCM. No injection.
+filters USB by insertion at boot. The [first home refresh](lab.md#natural-lg-resume-on-the-first-home-refresh)
+test reproduced a natural Run and 178560 frames of verified USB tone
+twice. Determine the timing window and verify a natural save and
+reload separately. Do not inject messages or settings.
 
 ## Lab update (2026-12-29)
 
@@ -207,8 +209,8 @@ now keeps its fractional position between DMA buffers. Check physical speakers
 and continuity on a host with audio. The [LG player](lab.md#lg-player-comparison)
 prepared the file and completed indexing. The first call from 0x13204
 passes a constant that skips Run, before the Media tap. A local USB
-route ACK alone did not start playback. Trace the subsequent requests
-to start playback before extending the MICOM model.
+route ACK alone did not start playback. The early Media tap described
+above worked with the original boot-poll model.
 
 ## Optional Nav menu (2026-12-30)
 
