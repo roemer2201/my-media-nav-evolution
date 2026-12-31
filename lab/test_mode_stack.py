@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from unicorn import mips_const as reg
 
@@ -13,11 +13,21 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "tools")]
 import main
 from desktop import PC_PHYS
-from resume_trace import IMAGES
+from resume_trace import IMAGES, ResumeTrace
 from test_lab import printer
 
 
 class ModeStackTests(unittest.TestCase):
+    def test_manager_coverage_requires_verified_input(self):
+        pair = {name: (hashlib.sha256(name.encode()).hexdigest(), sites)
+                for name, (_, sites) in IMAGES.items()}
+        with patch.dict(IMAGES, pair), patch("resume_trace.signature", return_value=bytes(8)):
+            board = Mock(audio=None)
+            pair_only = ResumeTrace(b"AppMain", b"MgrUSB")
+            self.assertEqual(pair_only.report(board)["programs"], ["AppMain", "MgrUSB"])
+            with self.assertRaisesRegex(ValueError, "unsupported MicomManager"):
+                ResumeTrace(b"AppMain", b"MgrUSB", b"unknown")
+
     def test_cli_kernel_and_mode_registers(self):
         blob = printer(b"")
         zero = bytes(8)
@@ -39,17 +49,39 @@ class ModeStackTests(unittest.TestCase):
             (0xd41f0, reg.UC_MIPS_REG_S4, 1, "filtered_top.1"),
             (0xd3548, reg.UC_MIPS_REG_A1, 65535, "requested_mode.other"),
             (0xd3554, reg.UC_MIPS_REG_A0, 0, "acc_off_after_push.0"),
+            (0x1be5c, None, 0, "acc_off_dispatch"),
+            (0x1be74, None, 0, "acc_on_dispatch"),
+            (0x1beac, None, 0, "power_off_dispatch"),
+            (0xd02b0, None, 0, "acc_off_save_call"),
+            (0xd0ed0, reg.UC_MIPS_REG_T2, 2, "power_off_top.2"),
+            (0xd0edc, reg.UC_MIPS_REG_T2, 1, "power_off_usb_connected.1"),
+            (0xd0ee8, reg.UC_MIPS_REG_T0, 0, "power_off_search_active.0"),
+            (0xd0f0c, None, 0, "power_off_save_call"),
+            (0xd358c, None, 0, "source_change_save_call"),
+            (0x28540, None, 0, "explicit_save_call"),
             (0xd064c, reg.UC_MIPS_REG_S4, 1, "acc_off_store.1"),
             (0xd0cec, reg.UC_MIPS_REG_T0, 2, "mode_to_settings.2"),
             (0xd0d0c, reg.UC_MIPS_REG_T2, 1, "depth_to_settings.1"),
             (0xe2488, reg.UC_MIPS_REG_V0, 1, "settings_write_return.1"),
         ]
 
+        manager = [
+            (0x2513c, None, 0, "acc_off_notification"),
+            (0x24e60, None, 0, "conditional_off_call"),
+            (0x251d0, None, 0, "acc_off_call"),
+            (0x273ec, None, 0, "local_off_call"),
+            (0x25118, None, 0, "power_off_call"),
+            (0x3bb58, reg.UC_MIPS_REG_S1, 0x76, "appmain_post_attempt.118"),
+            (0x3bb58, reg.UC_MIPS_REG_S1, 0x77, "appmain_post_attempt.119"),
+            (0x3bb58, reg.UC_MIPS_REG_S1, 0x78, "appmain_post_attempt.120"),
+            (0x3bb58, reg.UC_MIPS_REG_S1, 0xfedc, "appmain_post_attempt.other"),
+        ]
+
         def drive(board, cpu, entry, budget):
             # Stock Unicorn has no board-specific physical-PC register.
             read = cpu.reg_read
             with patch.object(cpu, "reg_read", side_effect=lambda r: read(reg.UC_MIPS_REG_PC if r == PC_PHYS else r)):
-                for tick, (pc, register, value, _) in enumerate(sites, 1):
+                for tick, (pc, register, value, _) in enumerate(sites + manager, 1):
                     board.ticks = tick
                     if register is not None:
                         cpu.reg_write(register, value)
@@ -57,6 +89,8 @@ class ModeStackTests(unittest.TestCase):
                 # Same virtual PC but different code must not increment the count.
                 cpu.mem_write(0xcd898, bytes([1, 0, 8, 36]))
                 cpu.emu_start(0xcd898, 0xcd89c, count=1)
+                cpu.mem_write(0x3bb58, bytes([1, 0, 8, 36]))
+                cpu.emu_start(0x3bb58, 0x3bb5c, count=1)
             board.stop.append("end of synthetic sites")
 
         with tempfile.TemporaryDirectory() as work:
@@ -82,7 +116,11 @@ class ModeStackTests(unittest.TestCase):
             report = output.call_args.args[0]["kernel"]
             self.assertEqual(report["stop"], "end of synthetic sites")
             trace = report["lg_resume_trace"]
+            self.assertEqual(trace["programs"], ["AppMain", "MgrUSB", "MicomManager"])
             self.assertIsNone(trace["pcm_frames_after_first_run_call"])
             self.assertEqual(trace["sites"], {
                 "AppMain." + key: {"count": 1, "first_tick": i, "last_tick": i}
-                for i, (*_, key) in enumerate(sites, 1)})
+                for i, (*_, key) in enumerate(sites, 1)
+            } | {
+                "MicomManager." + key: {"count": 1, "first_tick": i, "last_tick": i}
+                for i, (*_, key) in enumerate(manager, len(sites) + 1)})

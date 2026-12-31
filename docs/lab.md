@@ -513,9 +513,34 @@ There is a normal persistence route. In the dispatch table at
 0xd02b0. A second route at 0x28538 also sets ACC off and calls save.
 After a source push, 0xd3554 skips that save if +0x21a4 is zero.
 0xd0cb4 copies stack entries and depth back into settings, then calls
-0xe23e4 to write the record. These are internal AppMain events.
-Their mapping to a physical ignition change or a MICOM packet was
-not established. No event was injected.
+0xe23e4 to write the record. A call alone does not confirm a write
+or a valid record on the next boot.
+
+**Where the power events originate.** With System/MicomManager.exe
+present, the trace verifies that image as well. Check the `programs`
+list before interpreting missing events. A missing file keeps the
+two-program trace available. A mismatched file fails the opt-in trace.
+The following links come from static control flow in 9.1.3.
+
+- MicomManager at 0x24c64 dispatches group 2 command 2 to its ACC OFF
+  branch at 0x2513c. The update guard at 0x251a0 and the flags at
+  0x251b4 and 0x251c0 can skip the 0x76 notification at 0x251d0.
+  Two other calls at 0x24e60 and 0x273ec also select 0x76.
+- The common helper at 0x3bb18 looks for the AppMain window, then
+  calls PostMessageW at 0x3bb58. The NK exports identify ordinals
+  286 and 865. The trace reports the event number in decimal (118,
+  119 or 120) or `other`. An attempted post does not prove delivery.
+  AppMain dispatches 0x76 and 0x77 at 0x1be5c and 0x1be74.
+- Group 2 command 3 branches at 0x24f10 to 0x250ec and selects 0x78
+  at 0x25118. AppMain's 0x78 entry calls procPowerOff at 0x1beac.
+  Its save at 0xd0f0c needs a nonempty stack with top 2, USB connected
+  (+8 equal to 1) and active search (+0x21d4 nonzero). This differs
+  from the ACC-off transition at 0xd02b0. Each save call has its
+  own counter, separate from the stack copy and file write return.
+
+These are candidate routes to persistence. Physical ignition timing,
+packet contents, receipt and persistence on a real unit are unknown.
+No additional MICOM input or AppMain event was supplied.
 
 **Observation.** With the same private MMC mapping across two boots,
 a generated MP3 and a Media tap at refresh 490/497, the file open

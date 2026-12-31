@@ -128,8 +128,10 @@ def run(parser, args):
         trace_options = {}
         if args.lg_resume_trace:
             from resume_trace import ResumeTrace
-            trace_options["resume_trace"] = ResumeTrace(*firmware_files(
-                path, ("System/AppMain.exe", "System/MgrUSB.exe")))
+            members = ("System/AppMain.exe", "System/MgrUSB.exe")
+            if (path / "System/MicomManager.exe").is_file():
+                members += ("System/MicomManager.exe",)
+            trace_options["resume_trace"] = ResumeTrace(*firmware_files(path, members))
         frames = []
         media_options = {"progress": None if args.silent else report_progress}
         if args.usb_session_writes:
