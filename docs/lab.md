@@ -628,6 +628,57 @@ and [response layout](https://android.googlesource.com/kernel/common/+/f81cbfc4f
 The implementation covers the command sequence observed with 9.1.3.
 It does not emulate flash wear, provisioning, boot partitions or timing.
 
+### Image configurator
+
+Use this from the repository root with the extracted upgrade directory
+and a **new** image path. It creates private emulator images only.
+No radio update, embedded credentials, changes to Blue.exe or autostart.
+
+```sh
+make -C lab setup
+lab/.venv/bin/python -I lab/image_config.py --input "$ROOT" \
+  --output "$HOME/medianav-test.img" --reserve-mib 2 --interactive
+```
+
+Toggle entries by number. Choose **p** for a JSON preview, **b** to
+build a ready selection, **q** to leave. Without an action the CLI
+only previews. For automation, repeat `--mod` and add `--build` to
+create the image. Example without writing an image:
+
+```sh
+lab/.venv/bin/python -I lab/image_config.py --input "$ROOT" \
+  --output "$HOME/medianav-test.img" --mod farbjagd --mod radio \
+  --mod speaker --mod mp3test --mod nav-menu --mod guest-audio
+```
+
+- The four CE samples are compiled locally into
+  `\Storage Card2\LabApps`. Open them manually from My Device in the
+  desktop profile. The MP3 sample needs a separate USB stick containing
+  `TONE16.MP3`. Repeated `--add FILE` copies extra regular files by
+  basename. The builder reserves literal short names before creating
+  aliases in both input directories and LabApps. Rename spaced upper-case
+  8.3 names or names over 127 UTF-16 code units before building.
+  Existing LabApps directories are never overwritten.
+- Nav menu, guest audio and temporary USB writes are host options in
+  the returned launch command. USB writes require `--usb PATH`. Use a
+  clean lab environment and build the board library with
+  `make -C lab check-board` first. The command is printed only if the
+  source NK.bin matches the known kernel and capacity checks passed.
+  The builder does not start programs or verify every LG dependency.
+- The estimate reads FAT32 geometry from a temporary empty format,
+  rounds file sizes to clusters and budgets directory and long-name
+  entries conservatively. It reports each volume separately, estimates
+  host space for a sparse image and checks the requested free reserve
+  per partition. The builder counts free clusters again before publishing
+  the new image. Disk allocation, quotas and short-name collisions can
+  still cause a build to fail. No partial output is published.
+- The FAT library cannot create names over 127 characters or short
+  upper-case names with a space, such as `MY FILE.MP3`. The preview names
+  the file. Rename it, for example to `My File.mp3`.
+- The full local 9.1.3 test with all four apps matched the estimated
+  free space on every partition. The four binaries were read back
+  byte-for-byte. This does not measure storage on a physical radio.
+
 ### Interrupt scheduling and MMC status
 
 The board delivers one interrupt per timer opportunity. With RTC enabled,
