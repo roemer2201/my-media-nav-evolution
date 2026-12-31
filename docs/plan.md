@@ -53,7 +53,7 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Which MICOM messages follow the first boot status on real units?
 - What else does the navigation program require after it starts from Storage Card4?
 
-## USB hub and two sticks (2026-12-30)
+## USB hub and two sticks (2026-12-31)
 
 The [class 9 experiment](lab.md#usb-hub-probe) reached a hub descriptor
 request in the 9.1.3 USB stack. The builder is in USBware.dll. The test
@@ -63,7 +63,9 @@ Explorer opened distinct filesystems as `\MD` and `\MD2`. Keep LG services on
 one direct disk. In the [LG comparison](lab.md#two-sticks-during-lg-startup)
 both ports saw reads, but the only MP3 observed in MgrUSB followed
 port 1. With an empty first disk the second track did not reach the
-monitored path. Manual selection and hotplug remain open.
+monitored path. Use the independent [mount comparison](lg-mounts.md)
+to distinguish LG notification handling from directory enumeration.
+Manual selection and hotplug remain open.
 
 ## Bluetooth control and audio timing (2026-12-30)
 
