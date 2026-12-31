@@ -93,6 +93,8 @@ def run(parser, args):
         parser.error("--nav-menu requires services --micom boot or boot-poll --window")
     if args.guest_audio and (args.output or not (cmd == "desktop" or home and args.window)):
         parser.error("--guest-audio requires the desktop window or services --micom boot/boot-poll --window")
+    if args.doom_iwad is not None and not args.nav_menu:
+        parser.error("--doom-iwad requires --nav-menu")
     if args.window and (not home or args.output):
         parser.error("--window requires services --micom boot or boot-poll without --output")
     if args.output is not None and not home and cmd not in ("desktop", "build", "storage"):
@@ -135,7 +137,11 @@ def run(parser, args):
             with capture as stream, second as extra:
                 if args.nav_menu:
                     from navmenu import NavWindow
-                    view = NavWindow(disk)
+                    if args.doom_iwad is None:
+                        view = NavWindow(disk)
+                    else:
+                        from doom_launcher import doom_command
+                        view = NavWindow(disk, doom=doom_command(args.doom_iwad))
                 else:
                     view = Window(disk) if interactive else None
                 if hub:
@@ -233,6 +239,8 @@ def main():
                         help="MEDIANAV_LAB_USB_HUB=1: connect --usb via a two-port hub (desktop)")
     parser.add_argument("--usb-second", type=Path, default=env("MEDIANAV_LAB_USB_SECOND"),
                         help="MEDIANAV_LAB_USB_SECOND: second FAT32 image or data ISO (implies hub)")
+    parser.add_argument("--doom-iwad", type=Path, default=env("MEDIANAV_LAB_DOOM_IWAD"),
+                        help="local PC IWAD for Chocolate Doom in --nav-menu (MEDIANAV_LAB_DOOM_IWAD)")
     parser.add_argument("--window", action=argparse.BooleanOptionalAction, default=env("MEDIANAV_LAB_WINDOW") == "1",
                         help="MEDIANAV_LAB_WINDOW=1: open the LG touch window (services --micom boot or boot-poll)")
     parser.add_argument("--nav-menu", action=argparse.BooleanOptionalAction,
