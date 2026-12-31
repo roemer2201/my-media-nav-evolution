@@ -24,10 +24,14 @@ class Stick:
         self.reset()
 
     def report(self):
-        return {"configured": self.configured, "sectors_read": self.sectors_read,
+        info = {"configured": self.configured, "sectors_read": self.sectors_read,
                 "sectors": self.disk.sectors, "read_only": not self.writable,
                 "write_commands": self.write_commands, "writes_completed": self.writes_completed,
                 "sectors_written": self.sectors_written}
+        audit = getattr(self.disk, "write_audit", None)
+        if audit is not None:
+            info["write_regions"] = audit.report()
+        return info
 
     def reset(self):
         self.configured = False

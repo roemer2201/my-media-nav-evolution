@@ -147,7 +147,10 @@ Write effects and physical responses remain unverified.
 [Private USB writes](lab.md#session-only-usb-writes) are opt-in. The
 9.1.3 LG startup and MP3 indexing control observed no writes. Explorer
 launches of both NNG sync utilities caused writes on an empty stick.
-A full map update and attribution of individual writes remain open.
+The [extended sector audit](lab.md#where-the-sync-utilities-write) distinguishes
+FAT copies, reachable directories and other data-area writes. Both utilities
+settled within the extended observation window on a blank stick. A full
+map update and exact historical file attribution remain open.
 Keep all source images read-only.
 
 ### Timer and storage checks
