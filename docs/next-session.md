@@ -65,17 +65,28 @@ and 35 board tests passed on that tree. Without firmware the optional
 runs `blue-timing` at 44100 or 48000 Hz with the accepted Suspend as
 the only proposed discard trigger. Recheck the late duplicate before
 drain and after address reuse, the early PCM gate and the driver return
-policy during reopen. Pending zero is insufficient. Verify producer
-serialization and callback ownership before considering any patch.
-BT5 improves refill time. No reliable track boundary was found.
+policy during reopen. Pending zero is insufficient.
+
+The media and Suspend handlers share the APP dispatcher. Compare
+`media_dispatch` (pre-decoder release in state 2) with the direct PCM
+tests. Treat `forced_preemption` and `full_ring` as stress controls.
+Before proposing a patch, establish whether a second producer can
+run during the dispatch and whether the driver can return an old
+header after the callback thread retires. BT5 shortened a full
+48 kHz refill by 640.125 ms in the model. The running queue can
+still grow past five headers. No reliable track boundary was found.
 
 ### 2. LG playback
 
 [PR #35](https://github.com/roemer2201/my-media-nav-evolution/pull/35)
 tracks the source stack. AppMain used default mode 1 twice after failing
 to open MgrSys.cfg. Selecting Media appended 2 after initialization.
-Check whether an ordinary guest-managed ACC-off transition persists
-the stack, then whether 2 survives USB filtering on a later boot.
+With the full directory, confirm MicomManager appears in the
+trace's `programs` list. Distinguish an attempted notification,
+AppMain dispatch, the save call and a successful file write. Check
+the ACC-off path and the separate procPowerOff path, whose USB
+save requires active search. For naturally saved state, verify
+that mode 2 is restored and survives USB filtering on a later boot.
 Do not inject messages, fabricate settings or answer the dialog.
 Require a natural graph Run followed by actual PCM for playback.
 
