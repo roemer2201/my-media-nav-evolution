@@ -575,6 +575,9 @@ lab/.venv/bin/python -I lab/image_config.py --input "$ROOT" \
   per partition. The builder counts free clusters again before publishing
   the new image. Disk allocation, quotas and short-name collisions can
   still cause a build to fail. No partial output is published.
+- The FAT library cannot create names over 127 characters or short
+  upper-case names with a space, such as `MY FILE.MP3`. The preview names
+  the file. Rename it, for example to `My File.mp3`.
 - The full local 9.1.3 test with all four apps matched the estimated
   free space on every partition. The four binaries were read back
   byte-for-byte. This does not measure storage on a physical radio.

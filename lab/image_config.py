@@ -61,6 +61,12 @@ def additions(options, extra):
     return result
 
 
+def creatable(name):
+    """pyfatfs rejects short upper-case names with a space and names over 127 characters."""
+    from pyfatfs.EightDotThree import EightDotThree
+    return len(name.encode("utf-16le")) <= 255 and not (" " in name and EightDotThree.is_8dot3_conform(name))
+
+
 def estimate(folder, cluster, extras):
     """Conservative directory space: short entry plus long-name slots and terminator."""
     def rounded(size):
@@ -73,6 +79,8 @@ def estimate(folder, cluster, extras):
         for name, value in entries:
             if not valid_leaf(name) or name.casefold() in seen:
                 raise ValueError("invalid or ambiguous FAT name: " + name)
+            if not creatable(name):
+                raise ValueError("the image builder cannot store this name, rename it: " + name)
             seen.add(name.casefold())
             slots += 1 + (len(name.encode("utf-16le")) // 2 + 12) // 13
             if isinstance(value, dict):

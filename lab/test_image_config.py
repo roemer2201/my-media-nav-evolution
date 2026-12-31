@@ -82,6 +82,23 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(free * part["cluster_bytes"], result["built"]["actual_free_bytes"][name])
                 self.assertGreaterEqual(free * part["cluster_bytes"], part["estimated_free_bytes"])
 
+    def test_preview_rejects_names_the_builder_cannot_store(self):
+        # "ready" must not promise a build that fails on a file name.
+        for name, ready in (("MY FILE.MP3", False), ("A B", False), ("n" * 128, False),
+                            ("My File.mp3", True), ("LONG NAME 1.MP3", True), ("n" * 127, True)):
+            with self.subTest(name=name):
+                source = self.work / name
+                source.write_bytes(b"x")
+                extra = {name: source}
+                if ready:
+                    self.assertEqual(cfg.plan(self.root, self.output, set(), [source], 0, None)[1], extra)
+                    continue
+                with self.assertRaisesRegex(ValueError, "rename"):
+                    cfg.plan(self.root, self.output, set(), [source], 0, None)
+                with self.assertRaisesRegex(ValueError, "cannot build"):
+                    build_storage(self.root, self.output, additions=extra)
+                self.assertFalse(self.output.exists())
+
     def test_volume_reserve_host_and_missing_usb_fail_before_build(self):
         data = self.work / "large.bin"
         with data.open("wb") as stream:
