@@ -111,7 +111,11 @@ observed virtual pause but no matching AppMain 0x6f. A separate
 MgrUSB dispatcher fixture reached the graph call with 0x6f.
 The [passive trace](lab.md#passive-appmain-source-trace) saw initial
 mode 1 and a cleared saved source on both boots of one private MMC.
-Find the normal mode-2 transition and verify a natural Run with PCM.
+The [mode stack trace](lab.md#where-the-initial-mode-comes-from)
+shows a missing MgrSys.cfg, fallback to mode 1 and a later Media push
+of 2 without a save. Static code ties persistence to ACC off and
+filters USB by insertion at boot. Verify a natural save and reload,
+then a natural Run with nonzero PCM. No injection.
 
 ## Lab update (2026-12-29)
 

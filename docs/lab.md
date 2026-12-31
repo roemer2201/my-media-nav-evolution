@@ -479,10 +479,63 @@ at 0xd1f58. Both runs cleared +0x2234 at 0xd1f90 instead of selecting
 Neither call to 0xce300, either inner guard, the 0x6f send nor the
 graph Run call was observed. A fresh no-touch comparison did not
 request source 2 or send the pause. Rebooting the private MMC alone
-was insufficient. The normal transition that establishes mode 2
-before source initialization remains unknown. Preserve the unanswered
-authentication dialog. Do not equate opening an MP3 with a natural
-Run followed by nonzero audio.
+was insufficient. Preserve the unanswered authentication dialog.
+
+#### Where the initial mode comes from
+
+The same opt-in trace now counts settings load, stack operations,
+source selection and save sites. It reports only allowlisted modes,
+depths, flags and a failed-open sentinel (4294967295). Other values
+are grouped as `other`. An attempted removal is not proof of a pop.
+No file contents, handles or message payloads are exported.
+
+**Static evidence in AppMain 9.1.3.** The constructor clears the
+stack at object +0x80 (depth +0xa8), initializes the settings object
+at +0x20d0 and calls 0xe21a0. The load at 0xe26c8 opens
+`/Storage Card2/MgrSys.cfg` and expects a valid 128-byte record.
+The fallback at 0xe2874 calls 0xe2aec, which sets the first mode and
+depth to 1 (0xe2b14 and 0xe2b8c). The loop at 0xcd884 takes the count
+from settings +0x54 and entries from +0x30, then calls 0xd3e10
+at 0xcd898. This helper inserts the first mode (0xd3e5c), promotes an
+existing one (0xd3ee0) or appends a new one (0xd3f04). The other
+direct caller, 0xd3548, supplies the requested source at runtime.
+
+At 0x1270b0 the startup code calls 0xd404c to filter saved modes.
+Mode 2 tests `LGE\SystemStatus\USB\MassStorage` / `Inserted` at
+0xd4108. Zero leads to a removal request via 0xd41b4. Thus a saved
+USB mode must survive this check and end up on top before 0x127110.
+Inserting a stick alone does not push mode 2 here. The later
+initialization checks USB and iPod separately.
+
+There is a normal persistence route. In the dispatch table at
+0x1ba50 the halfword at event +4 selects 0x76 or 0x77 for calls to
+0xd0140 with 1 or 0. A transition to ACC off takes the save path at
+0xd02b0. A second route at 0x28538 also sets ACC off and calls save.
+After a source push, 0xd3554 skips that save if +0x21a4 is zero.
+0xd0cb4 copies stack entries and depth back into settings, then calls
+0xe23e4 to write the record. These are internal AppMain events.
+Their mapping to a physical ignition change or a MICOM packet was
+not established. No event was injected.
+
+**Observation.** With the same private MMC mapping across two boots,
+a generated MP3 and a Media tap at refresh 490/497, the file open
+failed both times. Both boots ran the default branch. First-hit ticks:
+
+| Site | Fresh | Same private MMC |
+|---|---:|---:|
+| Settings fallback | 103570 | 104240 |
+| First push, mode 1 | 103857 | 104525 |
+| Filter result 1 | 150784 | 151492 |
+| USB check sees mode 1 | 150829 | 151543 |
+| Runtime append of mode 2, ACC off flag 0 | 181793 | 180983 |
+
+Neither run reached the monitored stack save, settings write return
+or graph Run. PCM frames remained zero through refresh 3200.
+
+**Hypothesis to verify.** An ordinary USB selection followed by a
+guest-managed ACC-off save could preserve mode 2 on the next boot.
+Closing the lab window did not exercise that transition. Verify it
+only with naturally produced state. No successful LG playback is claimed.
 
 ### Two high-speed sticks in Explorer
 
