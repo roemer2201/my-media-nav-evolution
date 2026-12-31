@@ -83,6 +83,13 @@ headers queued. The lab-only discard also had to clear partial PCM.
 Confirm an actual track boundary and callback ordering before considering
 a firmware change. No new package.
 
+## Local image configuration
+
+The [image configurator](lab.md#image-configurator) selects CE samples
+and extra files separately from host launch flags. Preview estimates
+per-volume usage. The builder checks actual FAT free space before
+publishing a private MMC. Physical partition sizes remain unknown.
+
 ## ISO conversion (2026-12-29)
 
 The [USB window startup](lab.md#usb-media-and-sound) now reports progress

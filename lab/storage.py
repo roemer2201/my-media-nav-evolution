@@ -95,9 +95,10 @@ def finish_partition(path, offset, size):
             stream.write(struct.pack("<I", offset // SECTOR))
             stream.seek(offset + (sector + info) * SECTOR + 488)
             stream.write(struct.pack("<II", free, hint))
+    return free * cluster * SECTOR
 
 
-def build_storage(root, output):
+def build_storage(root, output, *, additions=None, reserve=0):
     """Format a private sparse file, then publish the finished image exclusively."""
     from fs.errors import FSError
     from pyfatfs.PyFat import PyFat
@@ -118,7 +119,7 @@ def build_storage(root, output):
     header = bytearray(SECTOR)
     header[510:] = b"\x55\xaa"
     start = MIB // SECTOR
-    files = {}
+    files, available = {}, {}
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         path = Path(tmp) / "internal.img"
         path.touch(mode=0o600)
@@ -133,7 +134,25 @@ def build_storage(root, output):
                 fs.close()
                 with PyFatFS(str(path), offset=offset) as volume:
                     files[name] = populate(volume, root / name) if (root / name).is_dir() else 0
-                finish_partition(path, offset, size * MIB)
+                    if name == "Storage Card2" and additions:
+                        if volume.exists("/LabApps"):
+                            raise ValueError("LabApps directory already exists")
+                        volume.makedir("/LabApps")
+                        for leaf, source in additions.items():
+                            target = "/LabApps/" + leaf
+                            if not valid_leaf(leaf) or volume.exists(target):
+                                raise ValueError("invalid or duplicate lab application")
+                            if isinstance(source, bytes):
+                                volume.writebytes(target, source)
+                            else:
+                                if not stat.S_ISREG(source.lstat().st_mode):
+                                    raise ValueError("expected a regular extra file")
+                                with source.open("rb") as src, volume.openbin(target, "x") as dst:
+                                    shutil.copyfileobj(src, dst, MIB)
+                            files[name] += 1
+                available[name] = finish_partition(path, offset, size * MIB)
+                if available[name] < reserve:
+                    raise ValueError("configured free space reserve not met")
             except (FSError, PyFATException, ValueError) as exc:
                 raise ValueError(f"cannot build {name}: {exc}") from exc
             start += length
@@ -143,4 +162,7 @@ def build_storage(root, output):
         with open_storage(path):
             pass
         os.link(path, output)
-    return {"created": str(output), "files": files, "bytes": CAPACITY}
+    report = {"created": str(output), "files": files, "bytes": CAPACITY}
+    if additions is not None:
+        report["actual_free_bytes"] = available
+    return report
