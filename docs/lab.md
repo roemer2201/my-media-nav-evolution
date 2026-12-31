@@ -390,6 +390,59 @@ were also absent in the trace. The missing message and a sufficient
 isolated path are known. The UI transition that would issue it and
 successful live playback remain unproven. No prompt was answered.
 
+#### Passive AppMain source trace
+
+Use the directory containing NK.bin and System with the following
+command. TONE is a local FAT32 image with the single test MP3.
+
+```sh
+LIBUNICORN_PATH="$PWD/lab/.venv/board" lab/.venv/bin/python -I lab/main.py services \
+  --input "${ROOT}/Storage Card" --storage "$MMC" --usb "$TONE" \
+  --micom boot-poll --window --guest-audio --lg-resume-trace
+```
+
+The optional observer compares both executable digests and matches
+executing bytes at selected sites. It reports counts and first/last
+ticks for a bounded set of values. Repeated instruction observations
+are not necessarily separate user actions. No messages, registry edits
+or guest patches are supplied to LG. PCM counts cover the entire
+guest output, and a Run call alone does not establish playback.
+
+**Static conditions.** At 0xce088 the mode stack at object +0x80 has
+depth at +0xa8. A positive depth with top mode 2 dispatches via 0xce0f4
+to 0xce300. The other caller is in requestChangeAudioSource (0xd2f8c).
+At 0xd317c zero in +0x2234 branches to 0xd3350, skipping 0xd3308.
+Otherwise the USB route requires saved and requested source 2 at
+0xd324c and 0xd3254, then +0x21a0, +0x21cc and +0x20d4 all zero
+at 0xd32e8, 0xd32f4 and 0xd3300. Both callers still require object
++8 equal to 1 (0xce318) and global +0x21cc zero (0xce32c) to reach
+the 0x6f send at 0xce370.
+
+**Observed with 9.1.3.** Two Media taps at refresh 490/497, one per
+boot, used the same private MMC mapping. The second boot retained
+only the prior guest's MMC writes. In both runs the initialization
+at 0x127110 -> 0xd1e7c saw the USB insertion flag set, iPod absent
+and a nonempty stack with top mode 1. The USB branch requires mode 2
+at 0xd1f58. Both runs cleared +0x2234 at 0xd1f90 instead of selecting
+2 at 0xd1f6c. The Media action requested 2 too late for that branch.
+
+| Observation | Fresh | Second boot |
+|---|---:|---:|
+| Initial mode check | 150829 | 151543 |
+| Source 2 requested | 180845 | 180040 |
+| Saved source zero | 180910 | 180107 |
+| Virtual pause | 181839 | 181029 |
+| Last tick at refresh 3200 | 248192 | 248896 |
+| Guest PCM frames | 0 | 0 |
+
+Neither call to 0xce300, either inner guard, the 0x6f send nor the
+graph Run call was observed. A fresh no-touch comparison did not
+request source 2 or send the pause. Rebooting the private MMC alone
+was insufficient. The normal transition that establishes mode 2
+before source initialization remains unknown. Preserve the unanswered
+authentication dialog. Do not equate opening an MP3 with a natural
+Run followed by nonzero audio.
+
 ### Two high-speed sticks in Explorer
 
 The desktop profile can connect the same media through a virtual two-port

@@ -89,6 +89,8 @@ def run(parser, args):
     if cmd in ("build", "storage") and args.output is None:
         parser.error(f"{cmd} requires --output")
     home = cmd == "services" and args.micom in BOOT_MODES
+    if args.lg_resume_trace and not (home and args.window and args.guest_audio and path.is_dir()):
+        parser.error("--lg-resume-trace requires the Storage Card directory, services --micom boot/boot-poll --window --guest-audio")
     if args.nav_menu and not (home and args.window):
         parser.error("--nav-menu requires services --micom boot or boot-poll --window")
     if args.guest_audio and (args.output or not (cmd == "desktop" or home and args.window)):
@@ -119,6 +121,11 @@ def run(parser, args):
             nk, = firmware_files(path, ("NK.bin",))
         else:
             nk = path.read_bytes()
+        trace_options = {}
+        if args.lg_resume_trace:
+            from resume_trace import ResumeTrace
+            trace_options["resume_trace"] = ResumeTrace(*firmware_files(
+                path, ("System/AppMain.exe", "System/MgrUSB.exe")))
         frames = []
         media_options = {"progress": None if args.silent else report_progress}
         if args.usb_session_writes:
@@ -146,7 +153,7 @@ def run(parser, args):
                     result = boot(nk, cmd, args.verbose, disk=disk, storage=storage,
                                   view=view, capture=frames.append if args.output else None,
                                   micom=args.micom, capture_com2=stream,
-                                  audio=view.pcm if args.guest_audio else None)
+                                  audio=view.pcm if args.guest_audio else None, **trace_options)
                     if args.nav_menu and view.saved is not None:
                         result["lab_snapshot"] = view.saved
                     if args.guest_audio:
@@ -241,6 +248,8 @@ def main():
     parser.add_argument("--guest-audio", action=argparse.BooleanOptionalAction,
                         default=env("MEDIANAV_LAB_GUEST_AUDIO") == "1",
                         help="MEDIANAV_LAB_GUEST_AUDIO=1: monitor CE I2S instead of PC preview (window only)")
+    parser.add_argument("--lg-resume-trace", action="store_true",
+                        help="count verified AppMain/MgrUSB resume sites and guest PCM (LG window only)")
     profiles = ("off", "ack", *BOOT_MODES)
     parser.add_argument("--micom", choices=profiles, default=env("MEDIANAV_LAB_MICOM") or "off",
                         help="MEDIANAV_LAB_MICOM: synthetic startup input (services only, default off)")
