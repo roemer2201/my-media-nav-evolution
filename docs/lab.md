@@ -425,11 +425,11 @@ did not call Run. Other routes exist. A 0x6c request for play can take
 global +0x1c is set. Timer 1007 can reach 0x20540 if saved state is zero.
 Neither explains a resume while the saved state remains 1.
 
-**Open.** AppMain 0xce300 tests object +8 for 1 at 0xce318 and global
+**Late-tap control.** AppMain 0xce300 tests object +8 for 1 at 0xce318 and global
 +0x21cc for zero at 0xce32c. The direct callers at 0xce0f4 and 0xd3308
-were also absent in the trace. The missing message and a sufficient
-isolated path are known. The UI transition that would issue it and
-successful live playback remain unproven. No prompt was answered.
+were also absent in the trace. For a successful control see the
+[first home refresh](#natural-lg-resume-on-the-first-home-refresh).
+No prompt was answered.
 
 #### Passive AppMain source trace
 
@@ -479,10 +479,147 @@ at 0xd1f58. Both runs cleared +0x2234 at 0xd1f90 instead of selecting
 Neither call to 0xce300, either inner guard, the 0x6f send nor the
 graph Run call was observed. A fresh no-touch comparison did not
 request source 2 or send the pause. Rebooting the private MMC alone
-was insufficient. The normal transition that establishes mode 2
-before source initialization remains unknown. Preserve the unanswered
-authentication dialog. Do not equate opening an MP3 with a natural
-Run followed by nonzero audio.
+was insufficient. Preserve the unanswered authentication dialog.
+
+#### Where the initial mode comes from
+
+The same opt-in trace now counts settings load, stack operations,
+source selection and save sites. It reports only allowlisted modes,
+depths, flags and a failed-open sentinel (4294967295). Other values
+are grouped as `other`. An attempted removal is not proof of a pop.
+No file contents, handles or message payloads are exported.
+
+**Static evidence in AppMain 9.1.3.** The constructor clears the
+stack at object +0x80 (depth +0xa8), initializes the settings object
+at +0x20d0 and calls 0xe21a0. The load at 0xe26c8 opens
+`/Storage Card2/MgrSys.cfg` and expects a valid 128-byte record.
+The fallback at 0xe2874 calls 0xe2aec, which sets the first mode and
+depth to 1 (0xe2b14 and 0xe2b8c). The loop at 0xcd884 takes the count
+from settings +0x54 and entries from +0x30, then calls 0xd3e10
+at 0xcd898. This helper inserts the first mode (0xd3e5c), promotes an
+existing one (0xd3ee0) or appends a new one (0xd3f04). The other
+direct caller, 0xd3548, supplies the requested source at runtime.
+
+At 0x1270b0 the startup code calls 0xd404c to filter saved modes.
+Mode 2 tests `LGE\SystemStatus\USB\MassStorage` / `Inserted` at
+0xd4108. Zero leads to a removal request via 0xd41b4. Thus a saved
+USB mode must survive this check and end up on top before 0x127110.
+Inserting a stick alone does not push mode 2 here. The later
+initialization checks USB and iPod separately.
+
+There is a normal persistence route. In the dispatch table at
+0x1ba50 the halfword at event +4 selects 0x76 or 0x77 for calls to
+0xd0140 with 1 or 0. A transition to ACC off takes the save path at
+0xd02b0. A second route at 0x28538 also sets ACC off and calls save.
+After a source push, 0xd3554 skips that save if +0x21a4 is zero.
+0xd0cb4 copies stack entries and depth back into settings, then calls
+0xe23e4 to write the record. A call alone does not confirm a write
+or a valid record on the next boot.
+
+**Where the power events originate.** With System/MicomManager.exe
+present, the trace verifies that image as well. Check the `programs`
+list before interpreting missing events. A missing file keeps the
+two-program trace available. A mismatched file fails the opt-in trace.
+The following links come from static control flow in 9.1.3.
+
+- MicomManager at 0x24c64 dispatches group 2 command 2 to its ACC OFF
+  branch at 0x2513c. The update guard at 0x251a0 and the flags at
+  0x251b4 and 0x251c0 can skip the 0x76 notification at 0x251d0.
+  Two other calls at 0x24e60 and 0x273ec also select 0x76.
+- The common helper at 0x3bb18 looks for the AppMain window, then
+  calls PostMessageW at 0x3bb58. The NK exports identify ordinals
+  286 and 865. The trace reports the event number in decimal (118,
+  119 or 120) or `other`. An attempted post does not prove delivery.
+  AppMain dispatches 0x76 and 0x77 at 0x1be5c and 0x1be74.
+- Group 2 command 3 branches at 0x24f10 to 0x250ec and selects 0x78
+  at 0x25118. AppMain's 0x78 entry calls procPowerOff at 0x1beac.
+  Its save at 0xd0f0c needs a nonempty stack with top 2, USB connected
+  (+8 equal to 1) and active search (+0x21d4 nonzero). This differs
+  from the ACC-off transition at 0xd02b0. Each save call has its
+  own counter, separate from the stack copy and file write return.
+
+These are candidate routes to persistence. Physical ignition timing,
+packet contents, receipt and persistence on a real unit are unknown.
+No additional MICOM input or AppMain event was supplied.
+
+**Observation.** With the same private MMC mapping across two boots,
+a generated MP3 and a Media tap at refresh 490/497, the file open
+failed both times. Both boots ran the default branch. First-hit ticks:
+
+| Site | Fresh | Same private MMC |
+|---|---:|---:|
+| Settings fallback | 103570 | 104240 |
+| First push, mode 1 | 103857 | 104525 |
+| Filter result 1 | 150784 | 151492 |
+| USB check sees mode 1 | 150829 | 151543 |
+| Runtime append of mode 2, ACC off flag 0 | 181793 | 180983 |
+
+Neither run reached the monitored stack save, settings write return
+or graph Run. PCM frames remained zero through refresh 3200.
+
+**Hypothesis to verify.** An ordinary USB selection followed by a
+guest-managed ACC-off save could preserve mode 2 on the next boot.
+Closing the lab window did not exercise that transition. Verify it
+only with naturally produced state.
+
+#### Natural LG resume on the first home refresh
+
+The normal UI also has a route to playback with **initial mode 1**.
+In a fresh private boot of 9.1.3, the direct stick held a single
+four-second, 997 Hz MP3. The only input was one Media tap (395, 179),
+down on the first verified English home image and up seven refreshes
+later. The synthetic peer used the unchanged boot-poll profile. No
+settings file, IPC command or extra device reply was supplied.
+
+| Tick | Full trace with the early tap |
+|---:|---|
+| 146496 | First home image, Media down |
+| 151532 | Top mode 1, saved source cleared |
+| 181538 | Request for source 2 |
+| 182289 | Append mode 2, ACC-off flag zero |
+| 182309 | Branch at 0xd3854 sees zero at +0x6b8 |
+| 182320 | 0xd38a4 calls 0xce088, top mode 2 reaches 0xce300 |
+| 182329 | AppMain sends virtual resume |
+| 182336, 182338 | MgrUSB receives external 0x6f and internal 0x6e |
+| 182365 | MgrUSB calls graph Run at 0x11504 |
+| 186802 | Run returns, before the later pause |
+| 201735 | AppMain sends virtual pause |
+
+The second route uses the **new** top of the stack. It does not need
+the saved source to equal 2. Selecting Media early did not put 2
+on the stack before 0x127110. In the late-tap control (490/497)
+the push occurred at 182994 and virtual pause followed at 183040.
+A separate late-attach control connected the test stick at refresh
+390 and tapped at 490/497. The insertion check at 150971 was zero.
+The stick received 1152 sector reads, with no observed request for
+mode 2. Neither control produced PCM through refresh 3200.
+
+To reproduce the early tap, use a fresh lab image with no saved
+MgrSys.cfg and the same environment variables as for the board tests.
+The following optional check needs the board library and FFmpeg.
+It creates a temporary FAT32 stick, observes the original executable
+sites and checks the guest I2S output in memory.
+
+```sh
+LIBUNICORN_PATH="$PWD/lab/.venv/board" \
+  MEDIANAV_LAB_TEST_IMAGE="${ROOT}/Storage Card" \
+  MEDIANAV_LAB_TEST_STORAGE="$MMC" \
+  lab/.venv/bin/python -I lab/lg_playback_check.py -v
+```
+
+In two independent boots with the reduced observer the call was at
+182362, its return value was 1 at 186801 and the nonnegative branch
+at 0x11548 ran at 201462. All 178560 stereo frames at 44100 Hz came
+after the call, including 177 non-silent buffers out of 180. The
+test requires 3.8 to 4.2 seconds and checks the level and frequency
+(994 to 1000 positive crossings per second) in each channel over
+two steady one-second windows. It rejects the same tone played
+entirely before Run. No PCM or firmware files are retained by the test.
+
+This confirms guest LG playback for this timing and fixture. The
+measurement starts at the Run call, not its return. It does not show
+automatic restoration of USB, identify the full timing window or
+test a physical speaker. No prompt was answered.
 
 ### Two high-speed sticks in Explorer
 
@@ -1230,7 +1367,8 @@ covers the first rendered menu only.
 This demonstrates one sufficient path on the virtual board. Whether a real
 MICOM would send this status after this poll, which other conditions can
 start AppMain, and which subsequent messages are required for normal use
-remain unknown. Bluetooth transport, GPS, tuner and LG playback are unverified.
+remain unknown. Bluetooth transport, GPS and tuner are unverified. For USB
+playback with boot-poll see the [early Media tap](#natural-lg-resume-on-the-first-home-refresh).
 
 #### Authentication key prompt
 
