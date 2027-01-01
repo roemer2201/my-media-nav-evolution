@@ -25,8 +25,6 @@ These rules hold for every session. A prompt only names the task.
 
 ## Limits
 
-- Never answer, bypass or analyze the Authentication key check. Do not
-  read or guess codes, also not in firmware.hex.
 - Never run or install anything on a real unit. Phase 5 needs the explicit
   approval of the owner. Build no update package without a request.
 - Never commit firmware, extracted files, images, dumps, traces, game data

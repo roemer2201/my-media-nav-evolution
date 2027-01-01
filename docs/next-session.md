@@ -28,7 +28,9 @@ without conflicts in any order and pass the firmware-free suites together.
 | [35](https://github.com/roemer2201/my-media-nav-evolution/pull/35) | 4df7ed6 | The LG player plays a USB track after an early Media tap |
 | [37](https://github.com/roemer2201/my-media-nav-evolution/pull/37) | 374b0f0 | MgrUSB receives both mounts but searches only MD |
 | claude/remove-pc-doom | 34bf034 | Removes the PC launcher, no PR yet |
-| [36](https://github.com/roemer2201/my-media-nav-evolution/pull/36) | this file | Plans, working agreement and this handoff |
+
+The plans, the working agreement and this handoff are already in main
+through [#36](https://github.com/roemer2201/my-media-nav-evolution/pull/36).
 
 ## Reproduce the baseline
 
@@ -73,10 +75,10 @@ Remove an item here when its PR is ready for review.
 
 ### 1. Merge the reviewed work
 
-Open a PR for claude/remove-pc-doom. Merge all five privately, run the
+Open a PR for claude/remove-pc-doom. Merge all four privately, run the
 complete firmware suites once and the playback check from #35. Then merge
-#34, #35, #37, the DOOM removal and #36 with merge commits. Run the
-suites on main again. No new features in this session.
+#34, #35, #37 and the DOOM removal with merge commits. Run the suites on
+main again. No new features in this session.
 
 ### 2. Identify the chip behind firmware.hex
 
