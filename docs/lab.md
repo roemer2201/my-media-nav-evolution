@@ -686,6 +686,9 @@ was no evidence of automatic playback preparation for the second
 stick, even with no track on the first. Later selection, other file
 paths and physical hubs remain untested. Keep the LG CLI restriction.
 
+The [mount comparison](lg-mounts.md) follows MD and MD2 from the
+notification queues through MgrUSB dispatch to directory enumeration.
+
 ### USB hub probe
 
 A test-only class 9 device replaces the stick for one desktop boot in
