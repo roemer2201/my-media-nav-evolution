@@ -61,6 +61,9 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
 - MCU response when the CE updater requests another flash of the same firmware.hex.
 - Which MICOM messages follow the first boot status on real units?
+  The [static reply analysis](micom-replies.md) covers the immediate
+  responses to the observed requests in scope. Actual input levels and
+  delivery timing remain unverified.
 - What else does the navigation program require after it starts from Storage Card4?
 
 ## USB hub and two sticks (2026-12-31)
