@@ -99,17 +99,6 @@ unanswered, see [the command table](lab.md#micom-after-boot-status). Start
 with the one-byte I/O status read at address 0x90. Document layout and
 conditions of each reply. Changes to the peer are a later item.
 
-### 4. DOOM on the main CPU: runtime probe
-
-The target is a native Windows CE 6.0 program for the MIPS main CPU, not
-for the MICOM and not for the PC. First write a small CE test program
-without any game code. In the desktop profile it should draw a changing
-320 x 200 image scaled to the 800 x 480 display, read a file from `\MD`,
-allocate 16 MiB, read the clock and report touch positions.
-`lab/build.py` currently links one C file with at most 32 imports and no
-C library. Extend it only as far as the probe needs. Emulator speed says
-nothing about the speed of the radio.
-
 ### 5. DOOM on the main CPU: title screen
 
 Build a portable engine such as doomgeneric, which needs six small
@@ -141,6 +130,10 @@ separately whether a naturally saved mode 2 survives the next boot.
   see #37. The services CLI keeps one direct stick.
 - **USB writes:** the [sync utilities](lab.md#where-the-sync-utilities-write)
   settled within the observed interval.
+- **Item 4.** The [native MIPS runtime probe](lab.md#native-ce-runtime-probe)
+  ran in the 9.1.3 CE desktop. Image scaling, a file read from `\MD`,
+  the 16 MiB page check and touch passed. Guest ticks advanced while
+  the sampled local time stayed at noon. No game code or hardware test.
 
 ## Boundaries for every experiment
 
