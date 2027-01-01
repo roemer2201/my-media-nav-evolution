@@ -1967,3 +1967,105 @@ Only the private reset, drain and explicit partial-count clear yielded
 No sample timestamp, proof of subscription on a particular phone or
 ordering relative to delayed A2DP data has been established. It is
 unsafe to infer a PCM cut solely from this message or a changed UID.
+
+#### Pause after an accepted Suspend
+
+The `pause_trials` section of `blue-timing` runs the pinned 9.1.3 Blue.exe
+at the selected rate. This isolated MIPS experiment has no CE kernel,
+phone, real wave driver or simultaneous threads. It writes no executable
+or update. It models what would happen **after** a successful incoming
+Suspend. A remote command alone gives no such guarantee.
+
+**Observed code and calls.** The handler called at 0x1c8fc accepts a
+matching Suspend (stream 3 to 2, response 0x1c, result 0, UI post
+0x3070901). It does not reset output. A repeat returns 0x31 without a
+second post. The WinPlay table at 0x10f328 has Stop at +0x20 and the
+PCM filter at +0x24. The experiment records Enter/LeaveCriticalSection
+on 0x10ff3c at selected sites. The calls are modeled, with no exclusion
+provided by the emulator.
+
+| Execution path | Inside 0x10ff3c | Outside in this trace |
+|---|---|---|
+| PCM filter 0x27110 | Select slot, initialize +0x330/+0x334 at 0x266a8/0x266ac, increment pending byte +5 at 0x272b4 | Copy at 0x271fc, grow partial at 0x27250, clear at 0x27360 and advance slot +6 at 0x2736c |
+| Message thread 0x266cc, passed to CreateThread at 0x26aac | WOM_DONE clears header state, decrements +5 at 0x26788, pauses on zero | GetMessageW waits outside the lock |
+| Filter lifecycle | Close calls waveOutClose under the lock | Stop clears playing at 0x27050. Close clears +5 and +0x334 at 0x26eac and 0x26eb8 after leaving |
+
+**Who feeds the filter?** The APP task registered at 0x248cc uses
+0x2ebf4 as handler. Class 0x11a goes through 0x2ed1c to 0x1c670.
+Its jump table at 0x1c6c0 handles media (0x800d via 0x1c764), Suspend
+(0x800a via 0x1c8fc) and Start (0x8008 via 0x1c89c). The state check
+at 0x19714 precedes the call to the first filter at 0x19748. With the
+SBC decoder first, its path at 0x253f0 calls the next filter directly
+through slot +0x24. With WinPlay second, the caller runs 0x27110.
+Only the completion loop has its own confirmed thread here. This
+suggests ordered processing of media and Suspend by the APP task.
+The lab cannot establish CE thread IDs, scheduler reentry or every
+possible producer. The lock does not cover the whole submission.
+
+**Transport control.** The media_dispatch trial uses the registered
+decoder table and a matching synthetic stream. In state 3 the packet
+reaches decoder entry 0x25130. After the same dispatcher accepts
+Suspend, a simulated Reset returns all but one header. With no
+additional input gate, the next packet now reaches the release
+helper at 0x855a4 with the same test pointer, leaving 4096 partial
+bytes. The experiment stops at each helper entry. It does not decode
+a packet. Direct PCM calls below test WinPlay downstream of this check.
+
+**Simulation.** Only after acceptance the harness calls the input gate
+at 0x18354 and Stop at 0x27028. It returns all but one old header, then
+offers 5121 new stereo frames. The gate drops them. With no gate the
+next header includes 1024 old frames followed by those 5121 new ones.
+Even after the final valid callback, 4096 partial bytes remain. The
+harness clears their count while idle. Start at 0x1aca0 with +0x11c set
+runs the existing Stop/Close/Open/Start path, including a request to
+terminate the old callback thread in this fixture. A successful response,
+both UI posts, both gates, 25 prepared headers and fresh stereo markers
+are checked before accepting the measured restart threshold.
+
+**Stress controls.** All three variants at both rates also produced
+these results under deliberately forced input conditions.
+
+- In forced_preemption a producer on a separate guest stack stops at
+  0x27250 after copying old PCM, with no lock held. The simulated
+  Suspend, gate, Reset, complete drain and partial clear leave both
+  counts at zero. Resuming just the saved CPU context submits one
+  old header of 6145 frames (128.02 ms at 48 kHz, 139.34 ms at
+  44.1 kHz). Output is still paused. A serialized APP task would
+  exclude this ordering. This is a stress case, not an observed race.
+- In full_ring a forced extra 1024 frames with all 25 headers pending
+  overwrite the first 1024 frames of the last queued block. The filter
+  clears +5 at 0x27380 outside the lock. The driver still owns 25
+  headers. This deliberately exceeds the normal harness limit.
+  Whether upstream flow control prevents this is unknown.
+
+**Reopen.** This result depends on the modeled API returns. At 0x26dec a successful
+unprepare repeats the same header. Returning zero once then 34 on the
+repeat lets the procedure advance. Returning zero every time reaches
+our stop on the third call for header zero, before a Start response.
+Real driver behavior and thread termination timing are unknown.
+
+| Build | Queued audio at 48 kHz | At 44.1 kHz | Driver / guest after one duplicate on a reused header |
+|---|---:|---:|---:|
+| BT11 | 1173.56 ms | 1277.35 ms | 11 / 10 |
+| BT5 | 533.44 ms | 580.61 ms | 5 / 4 |
+| BT3 | 320.06 ms | 348.37 ms | 3 / 2 |
+
+The table assumes exactly the threshold number of full, unplayed
+5121-frame headers at Suspend. This is potential tail removal and also
+the time needed to refill at normal cadence. It excludes time to
+Suspend, reset, driver buffering, lost early frames and any stall.
+There is no guaranteed millisecond saving on a radio.
+
+**Decision.** A small Pause patch is unsafe on this evidence. A duplicate
+before the last real completion makes the guest count zero with one old
+header still owned by the driver. After reopen an old completion can
+decrement a new queue using the same address despite a changed handle.
+These are injected negative controls. A design would need to serialize
+PCM producers, drain or retire the callback thread with a bounded failure
+path, distinguish header generations and decide how to handle early data.
+For track changes BT5 remains a tested startup/refill compromise. It does
+not limit a running queue or discard stale PCM. At 48 kHz reducing
+the threshold from 11 to 5 saves 640.125 ms on a full refill, at
+44.1 kHz about 696.735 ms. In the 350 ms gap trial only BT3 ran
+empty at either rate. A track notification still gives no verified
+audio boundary or guaranteed saving on an uninterrupted stream.

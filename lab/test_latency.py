@@ -263,6 +263,13 @@ class ModelTests(unittest.TestCase):
         boundary = report["boundary_trials"]
         self.assertFalse(boundary["safe_track_boundary_proven"])
         for n in (11, 5, 3):
+            pause = report["pause_trials"]["variants"][f"BT{n}"]
+            self.assertEqual(pause["fresh_headers_before_restart"], n)
+            self.assertEqual(pause["forced_preemption"], {"old_frames_submitted_after_clear": 6145, "playing": False})
+            self.assertEqual(pause["media_dispatch"]["suspended"], "release_entry")
+            self.assertEqual(pause["full_ring"], {"driver": 25, "guest": 0, "queued_frames_overwritten": 1024})
+            self.assertEqual(pause["duplicate_after_reuse"], {"driver": n, "guest": n - 1})
+            self.assertAlmostEqual(pause["modeled_tail_ms"], n * FRAMES / 48, places=2)
             evidence = boundary["variants"][f"BT{n}"]
             signals = evidence["notifications"]
             self.assertEqual(signals["changed"]["primitive"], "0x821e")
