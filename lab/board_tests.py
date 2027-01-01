@@ -1,6 +1,7 @@
 """Firmware-free checks for the optional native board build, plus local 9.1.3."""
 
 import os
+import re
 import select
 import shutil
 import signal
@@ -633,7 +634,7 @@ class BootTests(unittest.TestCase):
         self.assertIn("SendReadCmd", report["uart"])
         self.assertGreater(report["micom_timeout_lines"], 0)
 
-    def run_audio_app(self, source, limit, clip=False):
+    def run_usb_app(self, source, limit, *, files=(), observe=None, audio=None):
         from build import compile_app
         from desktop import DESKTOP
         from media import open_disk
@@ -641,7 +642,6 @@ class BootTests(unittest.TestCase):
         from pyfatfs.PyFatFS import PyFatFS
         nk, = firmware_files(Path(os.environ["MEDIANAV_LAB_TEST_IMAGE"]), ("NK.bin",))
         frames = 0
-        output = []
 
         def tap(pixels, buttons):
             nonlocal frames
@@ -651,6 +651,8 @@ class BootTests(unittest.TestCase):
                 x = {90: 35, 630: 187, 1350: 35}.get(frames)
                 if x:
                     buttons.extend((flag, x, 22 if frames == 90 else 68) for flag in (7, 13, 7, 13))
+                if observe:
+                    observe(frames, pixels, buttons)
             return frames < limit
 
         app = compile_app(Path(__file__).parent / "apps" / source)
@@ -662,18 +664,57 @@ class BootTests(unittest.TestCase):
             fat.close()
             with PyFatFS(str(path)) as volume:
                 volume.writebytes("/Demo.exe", app)
-                if clip:
-                    track = Path(work) / "TONE16.MP3"
-                    subprocess.run(["ffmpeg", "-nostdin", "-n", "-loglevel", "error", "-f", "lavfi",
-                                    "-i", "sine=frequency=997:sample_rate=44100:duration=4", "-ac", "2",
-                                    "-b:a", "128k", "-map_metadata", "-1", "-write_xing", "0",
-                                    "-id3v2_version", "0", str(track)], check=True)
-                    volume.writebytes("/TONE16.MP3", track.read_bytes())
+                for name, data in files:
+                    volume.writebytes(name, data)
             with open_disk(path) as disk:
-                report = boot(nk, "desktop", False, disk=disk, view=tap,
-                              audio=lambda rate, pcm: output.append(pcm))
+                report = boot(nk, "desktop", False, disk=disk, view=tap, audio=audio)
         self.assertEqual(report["stop"], DESKTOP)
         self.assertNotIn("bus_fault", report)
+        return report
+
+    def test_ce_runtime_probe(self):
+        stripes = set()
+        colors = (0x13ba, 0x265c, 0x2e96, 0xb70b, 0xfda6, 0xf34b, 0xc234, 0x739c)
+
+        def observe(frame, pixels, buttons):
+            if frame in (2330, 2780):
+                x, y = (327, 176) if frame == 2330 else (745, 31)
+                buttons.extend((flag, x, y) for flag in (7, 13))
+            if 1600 <= frame <= 2300 and frame % 10 == 0:
+                # Check both edges of all eight 40-pixel bars after scaling.
+                def pixel(x, y):
+                    return struct.unpack_from("<H", pixels, 2 * (800 * y + x))[0]
+
+                if all(pixel(100 * i + dx, 235) == color
+                       for i, color in enumerate(colors) for dx in (2, 97)):
+                    white = [y for y in range(60, 420) if pixel(50, y) == pixel(750, y) == 0xffff]
+                    if len(white) in (7, 8):  # Three source rows scaled by 480 / 200.
+                        stripes.add(white[0])
+
+        report = self.run_usb_app("probe.c", 3240, files=[("/PROBE.BIN", b"\x00\x5a\xc3\xff")],
+                                  observe=observe)
+        self.assertGreaterEqual(len(stripes), 2)
+        uart = report["uart"]
+        self.assertIn("Probe 16 MiB OK", uart)
+        self.assertIn("MD  005AC3FF", uart)
+        ticks = re.findall(r"\d\d:\d\d:\d\d   (\d{10}) ms", uart)
+        self.assertGreaterEqual(len(set(ticks)), 2)
+        self.assertIn("TOUCH  327 / 176", uart)
+        self.assertIn("Probe closed", uart)
+        self.assertNotIn("Probe drawing failed", uart)
+
+    def run_audio_app(self, source, limit, clip=False):
+        output = []
+        files = []
+        if clip:
+            with tempfile.TemporaryDirectory() as work:
+                track = Path(work) / "TONE16.MP3"
+                subprocess.run(["ffmpeg", "-nostdin", "-n", "-loglevel", "error", "-f", "lavfi",
+                                "-i", "sine=frequency=997:sample_rate=44100:duration=4", "-ac", "2",
+                                "-b:a", "128k", "-map_metadata", "-1", "-write_xing", "0",
+                                "-id3v2_version", "0", str(track)], check=True)
+                files.append(("/TONE16.MP3", track.read_bytes()))
+        report = self.run_usb_app(source, limit, files=files, audio=lambda rate, pcm: output.append(pcm))
         data = b"".join(output)
         self.assertEqual(len(data), report["guest_audio"]["pcm_frames"] * 4)
         return report, data
