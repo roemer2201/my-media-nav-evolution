@@ -41,4 +41,26 @@ extern UINT SetTextColor(UINT, UINT);
 extern int DrawTextW(UINT, Text, int, Rect *, UINT);
 extern void OutputDebugStringW(Text);
 
+/* Full CE only. The DIB header is followed by three RGB bit masks. */
+typedef struct {
+    UINT size;
+    int width, height;
+    unsigned short planes, bits;
+    UINT compression, bytes, xppm, yppm, colors, important, masks[3];
+} BitmapInfo;
+typedef struct {
+    unsigned short year, month, weekday, day, hour, minute, second, milliseconds;
+} SystemTime;
+extern int StretchDIBits(UINT, int, int, int, int, int, int, int, int,
+                         const void *, const BitmapInfo *, UINT, UINT);
+extern UINT CreateFileW(Text, UINT, UINT, void *, UINT, UINT, UINT);
+extern int ReadFile(UINT, void *, UINT, UINT *, void *);
+extern int CloseHandle(UINT);
+extern void *VirtualAlloc(void *, UINT, UINT, UINT);
+extern int VirtualFree(void *, UINT, UINT);
+extern void GetLocalTime(SystemTime *);
+extern UINT GetTickCount(void);
+extern UINT SetTimer(UINT, UINT, UINT, void (*)(UINT, UINT, UINT, UINT));
+extern int KillTimer(UINT, UINT);
+
 #endif
