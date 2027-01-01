@@ -57,6 +57,8 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Repack: the original package is rebuilt byte-identically by tools/lgu_build.py.
 
 ## Open questions
+- Which board revision matches this 9.1.3 build? The [MICOM image layout](firmware-hex.md)
+  is consistent with several processors.
 - Does the Dacia Media Nav Evolution Toolbox offer any system update for v1 ("9.4" forum mention)?
 - Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
 - MCU response when the CE updater requests another flash of the same firmware.hex.
