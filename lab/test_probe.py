@@ -26,6 +26,7 @@ class Probe(Display):
         self.data, self.fail = data, fail
         self.closed = self.released = self.killed = False
         self.frames = []
+        self.presented = []
         self.ticks = 678
         super().__init__(app)
 
@@ -62,8 +63,30 @@ class Probe(Display):
             return 0
         if key == 535:
             return self.ticks
+        # A window DC (101) and a memory DC with a selected bitmap (102).
+        if key == 262 and a == WINDOW:
+            return 101
+        if key == 263 and (a, b) == (WINDOW, 101):
+            return 1
+        if key == 910 and a == 101:
+            self.dc = self.allocate_handle()
+            return self.dc
+        if key == 902 and args[:3] == (101, 800, 480):
+            return 0 if self.fail == "buffer" else 102
+        if key == 921 and a == self.dc and b in (102, 103):
+            return 103 if b == 102 else 102
+        if key == 903:
+            if tuple(self.arg(i) for i in range(9)) == (101, 0, 0, 800, 480, self.dc, 0, 0, 0xcc0020):
+                self.presented.append(tuple(self.labels))
+                return int(self.fail != "copy")
+        if key == 911 and a == self.dc:
+            self.dc = None
+            return 1
+        if key == 912 and a == 102:
+            return 1
         if key == 1667:
             self.require_dc(a)
+            self.labels.clear()
             self.frames.append((tuple(self.arg(i) for i in range(1, 13)),
                                 struct.unpack("<13I", self.cpu.mem_read(self.arg(10), 52)),
                                 bytes(self.cpu.mem_read(self.arg(9), 320 * 200 * 2))))
@@ -89,7 +112,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(dll.dll.lower(), b"coredll.dll")
             self.assertLessEqual(len(dll.imports), 32)
         app = Probe(self.app)
-        self.assertIn("16 MiB OK", app.labels)
+        self.assertIn("16 MiB OK", app.presented[0])
         self.assertEqual(app.stamps, [0xceed0000 ^ (i // 4) for i in range(0, SIZE, 4096)])
         self.assertTrue(app.closed)
         self.assertIn("MD  08AB00FF", app.labels)
@@ -102,16 +125,18 @@ class ProbeTests(unittest.TestCase):
         app.ticks = 4294967295
         app.messages.append((0x113, 0, 0))
         app.resume()
-        self.assertIn("09:41:05   4294967295 ms", app.labels)
+        self.assertIn("09:41:05   4294967295 ms", app.presented[1])
         self.assertNotEqual(pixels, app.frames[1][2])
         app.tap(0, 479)
-        self.assertIn("TOUCH  000 / 479", app.labels)
+        self.assertIn("TOUCH  000 / 479", app.presented[2])
         app.tap(799, 60)
         self.assertIn("TOUCH  799 / 060", app.debug)
         app.tap(700, 59)
         self.assertFalse(app.waiting)
         self.assertEqual(app.status, 0)
         self.assertTrue(app.released and app.killed)
+        self.assertIsNone(app.dc)
+        self.assertEqual(len(app.objects), 1)
 
     def test_stick_errors_are_visible(self):
         for data, fail, error in ((None, None, "OPEN"), (b"abc", None, "READ"), (b"1234", "read", "READ")):
@@ -124,11 +149,14 @@ class ProbeTests(unittest.TestCase):
                 self.assertTrue(app.released and app.killed)
 
     def test_startup_failures(self):
-        for failure, message in (("memory", "memory"), ("draw", "drawing"), ("timer", "timer")):
+        for failure, message in (("memory", "memory"), ("draw", "drawing"), ("timer", "timer"),
+                                 ("buffer", "buffer"), ("copy", "drawing")):
             with self.subTest(failure=failure):
                 app = Probe(self.app, fail=failure)
                 self.assertFalse(app.waiting)
                 self.assertIn(f"Probe {message} failed", app.debug)
                 self.assertEqual(app.status, 1)
                 self.assertEqual(app.released, failure != "memory")
-                self.assertEqual(app.killed, failure == "draw")
+                self.assertEqual(app.killed, failure in ("draw", "copy"))
+                self.assertIsNone(app.dc)
+                self.assertEqual(len(app.objects), 1)

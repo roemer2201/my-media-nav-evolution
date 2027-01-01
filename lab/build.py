@@ -26,6 +26,7 @@ GUI_API = {
     168: "CreateFileW", 170: "ReadFile", 553: "CloseHandle",
     524: "VirtualAlloc", 525: "VirtualFree", 23: "GetLocalTime", 535: "GetTickCount",
     875: "SetTimer", 876: "KillTimer", 1667: "StretchDIBits",
+    910: "CreateCompatibleDC", 911: "DeleteDC", 902: "CreateCompatibleBitmap", 903: "BitBlt",
 }
 BASE = 0x10000
 CODE = 0x11000

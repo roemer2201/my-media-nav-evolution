@@ -53,6 +53,10 @@ typedef struct {
 } SystemTime;
 extern int StretchDIBits(UINT, int, int, int, int, int, int, int, int,
                          const void *, const BitmapInfo *, UINT, UINT);
+extern UINT CreateCompatibleDC(UINT);
+extern UINT CreateCompatibleBitmap(UINT, int, int);
+extern int DeleteDC(UINT);
+extern int BitBlt(UINT, int, int, int, int, UINT, int, int, UINT);
 extern UINT CreateFileW(Text, UINT, UINT, void *, UINT, UINT, UINT);
 extern int ReadFile(UINT, void *, UINT, UINT *, void *);
 extern int CloseHandle(UINT);

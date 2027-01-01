@@ -48,7 +48,7 @@ static void label(UINT dc, int x, int y, int width, Text text) {
     DrawTextW(dc, text, -1, &box, 0x25);
 }
 
-static int paint(UINT window, Pixel *image, UINT frame, Text storage) {
+static int paint(UINT dc, Pixel *image, UINT frame, Text storage) {
     static const Pixel colors[] = {0x13ba, 0x265c, 0x2e96, 0xb70b, 0xfda6, 0xf34b, 0xc234, 0x739c};
     Pixel bars[WIDTH], dark[WIDTH], line[WIDTH];
     for (int x = 0; x < WIDTH; ++x) {
@@ -69,26 +69,22 @@ static int paint(UINT window, Pixel *image, UINT frame, Text storage) {
     digits(clock + 3, now.minute, 2);
     digits(clock + 6, now.second, 2);
     digits(clock + 11, GetTickCount(), 10);
-    UINT dc = GetDC(window);
-    if (!dc) return 0;
-    int ok = StretchDIBits(dc, 0, 0, 800, 480, 0, 0, WIDTH, HEIGHT,
-                           image, &dib, 0, 0x00cc0020); /* DIB_RGB_COLORS, SRCCOPY */
-    if (ok) {
-        SetBkMode(dc, 1);
-        SetTextColor(dc, 0xffffff);
-        label(dc, 0, 0, 290, L"MIPS CE   /   320 x 200");
-        label(dc, 290, 0, 190, L"16 MiB OK");
-        label(dc, 480, 0, 220, storage);
-        label(dc, 700, 0, 100, L"EXIT");
-        label(dc, 0, 420, 400, clock);
-        label(dc, 400, 420, 400, touch);
-        if (frame < 2) OutputDebugStringW(clock);
-    }
-    ReleaseDC(window, dc);
-    return ok;
+    if (!StretchDIBits(dc, 0, 0, 800, 480, 0, 0, WIDTH, HEIGHT,
+                       image, &dib, 0, 0x00cc0020)) return 0; /* DIB_RGB_COLORS, SRCCOPY */
+    SetBkMode(dc, 1);
+    SetTextColor(dc, 0xffffff);
+    label(dc, 0, 0, 270, L"MIPS CE   /   320 x 200");
+    label(dc, 270, 0, 160, L"16 MiB OK");
+    label(dc, 430, 0, 270, storage);
+    label(dc, 0, 420, 400, clock);
+    SetTextColor(dc, 0xbff365);
+    label(dc, 700, 0, 100, L"EXIT");
+    label(dc, 400, 420, 400, touch);
+    if (frame < 2) OutputDebugStringW(clock);
+    return 1;
 }
 
-static int run(UINT window, Pixel *image, Text storage) {
+static int run(UINT window, UINT dc, Pixel *image, Text storage) {
     UINT timer = SetTimer(window, 1, 250, 0);
     if (!timer) {
         OutputDebugStringW(L"Probe timer failed");
@@ -109,7 +105,11 @@ static int run(UINT window, Pixel *image, Text storage) {
             DispatchMessageW(&msg);
             continue;
         }
-        if (!paint(window, image, frame++, storage)) {
+        int ok = paint(dc, image, frame++, storage);
+        UINT screen = GetDC(window);
+        if (ok && screen) ok = BitBlt(screen, 0, 0, 800, 480, dc, 0, 0, 0x00cc0020);
+        if (screen) ReleaseDC(window, screen);
+        if (!ok || !screen) {
             OutputDebugStringW(L"Probe drawing failed");
             result = -1;
             break;
@@ -118,6 +118,28 @@ static int run(UINT window, Pixel *image, Text storage) {
     }
     KillTimer(window, timer);
     return result < 0 || storage != file;
+}
+
+/* Compose the entire frame off-screen so scaling cannot erase the labels. */
+static int display(UINT window, Pixel *image, Text storage) {
+    static const Font style = {.height = -20, .weight = 600};
+    UINT screen = GetDC(window);
+    if (!screen) return 1;
+    UINT dc = CreateCompatibleDC(screen);
+    UINT bitmap = CreateCompatibleBitmap(screen, 800, 480);
+    ReleaseDC(window, screen);
+    UINT font = CreateFontIndirectW(&style);
+    UINT oldImage = dc && bitmap ? SelectObject(dc, bitmap) : 0;
+    UINT oldFont = dc && font ? SelectObject(dc, font) : 0;
+    int error = 1;
+    if (oldImage && oldFont) error = run(window, dc, image, storage);
+    else OutputDebugStringW(L"Probe buffer failed");
+    if (oldFont) SelectObject(dc, oldFont);
+    if (oldImage) SelectObject(dc, oldImage);
+    if (dc) DeleteDC(dc);
+    if (font) DeleteObject(font);
+    if (bitmap) DeleteObject(bitmap);
+    return error;
 }
 
 int start(void) {
@@ -134,7 +156,7 @@ int start(void) {
         OutputDebugStringW(L"Probe 16 MiB OK");
         Text storage = read_stick();
         OutputDebugStringW(storage);
-        error = run(window, arena, storage);
+        error = display(window, arena, storage);
     } else {
         OutputDebugStringW(L"Probe memory failed");
     }
