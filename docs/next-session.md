@@ -80,15 +80,10 @@ complete firmware suites once and the playback check from #35. Then merge
 #34, #35, #37 and the DOOM removal with merge commits. Run the suites on
 main again. No new features in this session.
 
-### 2. Identify the chip behind firmware.hex
-
-Static analysis of the original `upgrade/firmware.hex`, see the hash in
-[the package notes](packages-x01-x02.md). Determine the file format,
-record checksums, address ranges, gaps and entropy per range. Look for
-a vector table, a plausible instruction set and version strings. Name
-the chip family only with evidence. If the content is encrypted or the
-architecture stays ambiguous, document that and stop. Do not disassemble
-further in this item.
+**Item 2 closed with an inconclusive result.** The [static check of
+firmware.hex](firmware-hex.md) found a plausible vector table shared by
+multiple processor families. Item 3 remains blocked until the target is
+confirmed. No disassembly was performed.
 
 ### 3. Find the MICOM replies to open requests
 
