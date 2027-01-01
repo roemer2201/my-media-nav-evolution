@@ -674,12 +674,26 @@ class BootTests(unittest.TestCase):
 
     def test_ce_runtime_probe(self):
         stripes = set()
+        touch_labels = {}
+        explorer = []
         colors = (0x13ba, 0x265c, 0x2e96, 0xb70b, 0xfda6, 0xf34b, 0xc234, 0x739c)
 
         def observe(frame, pixels, buttons):
-            if frame in (2330, 2780):
+            if frame in (2330, 3250):
                 x, y = (327, 176) if frame == 2330 else (745, 31)
                 buttons.extend((flag, x, y) for flag in (7, 13))
+            if frame in (1300, 3900):
+                # Explorer's MD address bar before launch and after EXIT.
+                explorer.append(pixels[30 * 1600:47 * 1600])
+            if 2000 <= frame <= 3200 and frame % 10 == 0:
+                # Scaling directly into the window used to erase the text.
+                header = pixels[20 * 1600:40 * 1600]
+                self.assertIn(b"\xff\xff", header)
+                self.assertIn(b"\x97\x67", header)  # EXIT, RGB565
+                footer = b"".join(pixels[y * 1600 + 800:(y + 1) * 1600] for y in range(440, 460))
+                self.assertIn(b"\x97\x67", footer)
+                if frame in (2300, 3200):
+                    touch_labels[frame] = footer
             if 1600 <= frame <= 2300 and frame % 10 == 0:
                 # Check both edges of all eight 40-pixel bars after scaling.
                 def pixel(x, y):
@@ -691,9 +705,11 @@ class BootTests(unittest.TestCase):
                     if len(white) in (7, 8):  # Three source rows scaled by 480 / 200.
                         stripes.add(white[0])
 
-        report = self.run_usb_app("probe.c", 3240, files=[("/PROBE.BIN", b"\x00\x5a\xc3\xff")],
+        report = self.run_usb_app("probe.c", 3900, files=[("/PROBE.BIN", b"\x00\x5a\xc3\xff")],
                                   observe=observe)
         self.assertGreaterEqual(len(stripes), 2)
+        self.assertNotEqual(touch_labels[2300], touch_labels[3200])
+        self.assertEqual(explorer[0], explorer[1])
         uart = report["uart"]
         self.assertIn("Probe 16 MiB OK", uart)
         self.assertIn("MD  005AC3FF", uart)

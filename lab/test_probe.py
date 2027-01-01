@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 import pefile
+from unicorn import UC_HOOK_MEM_READ
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -28,6 +29,7 @@ class Probe(Display):
         self.frames = []
         self.presented = []
         self.ticks = 678
+        self.time = (9, 41, 5)
         super().__init__(app)
 
     def api(self, dll, key):
@@ -37,6 +39,11 @@ class Probe(Display):
             if self.fail == "memory":
                 return 0
             self.cpu.mem_map(BASE, SIZE, RW)
+            if self.fail == "corrupt":
+                # Damage the last page just before the probe reads it back.
+                last = BASE + SIZE - 4096
+                self.cpu.hook_add(UC_HOOK_MEM_READ, lambda *args: self.put(last, 0),
+                                  begin=last, end=last + 3)
             return BASE
         if key == 525 and args[:3] == (BASE, 0, 0x8000):
             self.cpu.mem_unmap(BASE, SIZE)
@@ -59,7 +66,7 @@ class Probe(Display):
             self.killed = True
             return 1
         if key == 23:
-            self.cpu.mem_write(a, struct.pack("<8H", 2027, 1, 5, 1, 9, 41, 5, 0))
+            self.cpu.mem_write(a, struct.pack("<8H", 2027, 1, 5, 1, *self.time, 0))
             return 0
         if key == 535:
             return self.ticks
@@ -112,20 +119,20 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(dll.dll.lower(), b"coredll.dll")
             self.assertLessEqual(len(dll.imports), 32)
         app = Probe(self.app)
-        self.assertIn("16 MiB OK", app.presented[0])
+        self.assertCountEqual(app.presented[0], ("MIPS CE   /   320 x 200", "16 MiB OK", "MD  08AB00FF",
+                                                 "09:41:05   0000000678 ms", "EXIT", "TOUCH  --- / ---"))
         self.assertEqual(app.stamps, [0xceed0000 ^ (i // 4) for i in range(0, SIZE, 4096)])
         self.assertTrue(app.closed)
-        self.assertIn("MD  08AB00FF", app.labels)
-        self.assertIn("09:41:05   0000000678 ms", app.labels)
         args, header, pixels = app.frames[0]
         self.assertEqual(args[:9], (0, 0, 800, 480, 0, 0, 320, 200, BASE))
         self.assertEqual(args[10:], (0, 0xcc0020))
         self.assertEqual(header[:6], (40, 320, 200, 0x100001, 3, 128000))
         self.assertEqual(header[10:], (0xf800, 0x7e0, 0x1f))
         app.ticks = 4294967295
+        app.time = (23, 59, 58)
         app.messages.append((0x113, 0, 0))
         app.resume()
-        self.assertIn("09:41:05   4294967295 ms", app.presented[1])
+        self.assertIn("23:59:58   4294967295 ms", app.presented[1])
         self.assertNotEqual(pixels, app.frames[1][2])
         app.tap(0, 479)
         self.assertIn("TOUCH  000 / 479", app.presented[2])
@@ -149,7 +156,8 @@ class ProbeTests(unittest.TestCase):
                 self.assertTrue(app.released and app.killed)
 
     def test_startup_failures(self):
-        for failure, message in (("memory", "memory"), ("draw", "drawing"), ("timer", "timer"),
+        for failure, message in (("memory", "memory"), ("corrupt", "memory"),
+                                 ("draw", "drawing"), ("timer", "timer"),
                                  ("buffer", "buffer"), ("copy", "drawing")):
             with self.subTest(failure=failure):
                 app = Probe(self.app, fail=failure)
