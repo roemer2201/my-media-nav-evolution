@@ -1,39 +1,36 @@
-# Media Nav Evolution lab handoff, 2026-12-30
+# Media Nav Evolution lab handoff, 2027-01-01
 
 ## Start here
 
-1. Run `git fetch origin` and `git status --short --branch`. Check the
-   current PR heads, reviews and CI. The table below is a dated snapshot.
-   The last verified main was `952dd72`, with #15 through #21 merged
-   in order using merge commits.
-2. **Claude reviewed the follow-ups on 2026-12-30.** See the notes below
-   the table. Each starts from that main. Select the relevant head for testing. A fresh detached
-   worktree also works, for example
-   `git worktree add --detach ../nav-review origin/feature/ce-nav-menu`.
-   Use a new directory. Never publish a temporary integration merge.
-3. Review any new commits before continuing. Keep independent topics on
-   separate branches from current main. Preserve history and branches.
-   No force-push. Check the CI jobs on each current head and the firmware
-   tests before a future authorized merge. Document the actual firmware
-   coverage in every PR.
+Fetch origin and check the current branch, active PRs and their CI
+before relying on this snapshot. Main at `bf4607f` contains #22 through
+#27, followed by these merge commits in order. Branches were retained.
 
-| PR | Branch | Firmware-tested head | Reviewed head | Scope |
-|---|---|---|---|---|
-| [22](https://github.com/roemer2201/my-media-nav-evolution/pull/22) | feature/ce-winplay-stop | ff26ec4 | ff26ec4 | WinPlay stop and PCM discard |
-| [23](https://github.com/roemer2201/my-media-nav-evolution/pull/23) | feature/ce-player-resume | 8ea19fb | db0d04e | Isolated MgrUSB virtual resume |
-| [24](https://github.com/roemer2201/my-media-nav-evolution/pull/24) | feature/ce-usb-session-writes | dc8f4c1 | 5d694d9 | Private USB writes and counters |
-| [25](https://github.com/roemer2201/my-media-nav-evolution/pull/25) | feature/ce-lg-second-stick | 434a4b5 | 434a4b5 | LG two-stick observations only |
-| [26](https://github.com/roemer2201/my-media-nav-evolution/pull/26) | feature/ce-nav-menu | b53485f | 07fa4df | Optional lab menu and board snapshot |
+| PR | Tested head | Merge | Scope |
+|---|---|---|---|
+| [33](https://github.com/roemer2201/my-media-nav-evolution/pull/33) | 9db334b | 3a39595 | ISO long names and concurrent conversion |
+| [28](https://github.com/roemer2201/my-media-nav-evolution/pull/28) | d622763 | 1af3202 | DOOM launcher for the PC, removed again in the queue below |
+| [29](https://github.com/roemer2201/my-media-nav-evolution/pull/29) | 558b89e | b0f2312 | USB write regions |
+| [30](https://github.com/roemer2201/my-media-nav-evolution/pull/30) | f3f9ba6 | 918d061 | Passive LG resume trace |
+| [31](https://github.com/roemer2201/my-media-nav-evolution/pull/31) | f07bf4f | 20c61af | Bluetooth boundary probes |
+| [32](https://github.com/roemer2201/my-media-nav-evolution/pull/32) | c9e778f | bf4607f | Image configurator and FAT short names |
 
-**Review notes.** #24 now opens writable stick images larger than RAM and
-swap. The internal storage uses the same mapping function. #26 has tests
-for the report binding, sliding taps and standby. #23 has a corrected
-registry path in the text. The review had no firmware. Repeat the firmware
-suites on the combined reviewed heads before merging.
+The standing rules for every session are in [AGENTS.md](../AGENTS.md).
 
-Every branch without an open PR was fully contained in main at `952dd72`.
-Check with `git branch -r --merged origin/main`. Delete branches only when
-the owner asks for it.
+## Reviewed and waiting for the merge
+
+Claude reviewed these heads on 2027-01-01 without firmware. They merge
+without conflicts in any order and pass the firmware-free suites together.
+
+| PR or branch | Head | Result |
+|---|---|---|
+| [34](https://github.com/roemer2201/my-media-nav-evolution/pull/34) | 9a84492 | A small Bluetooth pause patch is unsafe on this evidence |
+| [35](https://github.com/roemer2201/my-media-nav-evolution/pull/35) | 4df7ed6 | The LG player plays a USB track after an early Media tap |
+| [37](https://github.com/roemer2201/my-media-nav-evolution/pull/37) | 374b0f0 | MgrUSB receives both mounts but searches only MD |
+| claude/remove-pc-doom | 34bf034 | Removes the PC launcher, no PR yet |
+
+The plans, the working agreement and this handoff are already in main
+through [#36](https://github.com/roemer2201/my-media-nav-evolution/pull/36).
 
 ## Reproduce the baseline
 
@@ -50,111 +47,101 @@ MEDIANAV_LAB_TEST_IMAGE="${ROOT}/Storage Card" \
   MEDIANAV_LAB_TEST_STORAGE="${MMC}" make -C lab check check-board
 ```
 
-Record skips separately. On main, the local firmware run passed all 17
-tool, 131 lab and 35 board tests. The board cases ran in isolated
-processes. The pre-merge tree matched main. The direct-stick LG screen
-matched before and after the root reset fix at tick 146848, with 1022
-sectors read. Explorer showed both MD and MD2. Hub and guest audio
-together delivered 12000 stereo frames to dummy SDL without drops.
-No physical speakers were tested.
+Record skips separately. The six reviewed heads passed CI. The private
+merge matched main tree `820d64c`. With firmware, all 17 tool, 179 lab
+and 35 board tests passed on that tree. Without firmware the optional
+3 lab and 16 board cases skipped. Smoke passed. No device was used.
 
-All five follow-up heads passed CI on Python 3.9 and 3.12. A private
-combined merge was conflict-free. It passed smoke, firmware-free checks
-and 17 tool plus 147 lab tests with firmware. The full firmware board
-suite was run on main. Repeat it on any revised integration tree.
-Firmware, generated executables, media, private traces and local
-one-off probes are intentionally absent from Git.
+- An Explorer probe enumerated and checked the lengths and checksums
+  of three distinct generated tracks, `LIED 1.MP3`, `LIED1.MP3` and
+  `Lied 2.mp3`. On the three-track ISO MgrUSB reached 0x13c98 for
+  each matching name and indexing completion at tick 169248.
+- The [configurator](lab.md#image-configurator) built all four samples
+  with a 2 MiB reserve, Nav, guest audio, a test USB disk and private
+  writes. Its unmodified launch command reached LG home at tick 146496.
+  Capacity estimates refer to the synthetic lab partitions.
+- The combined window test used `--usb-session-writes`,
+  `--usb-write-regions`, `--lg-resume-trace`, `--guest-audio` and
+  `--nav-menu`. LG reached home, the Media tap produced two CE samples
+  and the source digest was unchanged. No writes, graph Run or PCM
+  were observed through refresh 3200. SDL used dummy drivers.
+- The optional host game launcher was covered by tests. No game data,
+  game performance, speaker output or physical partition sizes were verified.
 
-## Next experiments
+## Work queue
 
-### 1. Find the normal LG resume transition
+One item per session, in this order. Each item has its own branch and PR.
+Remove an item here when its PR is ready for review.
 
-Start with #23 and [the Media comparison](lab.md#lg-player-comparison).
-Use the single generated MP3, fresh MMC session, boot-poll and guest
-audio. Repeat the Media touch at refresh 490/497 and compare a no-touch
-control. Match executing code bytes with the right PE at every PC.
-Record only command kinds, counters and branch decisions.
+### 1. Merge the reviewed work
 
-**Observed.** AppMain 0xce2e8 sent 0x6e. MgrUSB 0x21010 forwarded it as
-internal 0x6d (virtual pause). AppMain 0xce370 did not send 0x6f.
-In the isolated fixture, 0x6f generated internal 0x6e and reached the
-graph call at 0x11504 with a stand-in endpoint.
+Open a PR for claude/remove-pc-doom. Merge all four privately, run the
+complete firmware suites once and the playback check from #35. Then merge
+#34, #35, #37 and the DOOM removal with merge commits. Run the suites on
+main again. No new features in this session.
 
-**Next.** Trace the callers of 0xce300 at 0xce0f4 and 0xd3308 and
-the guards at 0xce318 and 0xce32c. Determine which normal UI action or
-state transition reaches them. Keep 0x6c play status and timer 1007
-separate. Do not inject a resume into live LG software or change the
-preparation constant. Look for actual guest PCM after a natural Run.
-Do not infer playback from the file-open or play-success diagnostics.
+### 2. Identify the chip behind firmware.hex
 
-### 2. Establish the Bluetooth track boundary
+Static analysis of the original `upgrade/firmware.hex`, see the hash in
+[the package notes](packages-x01-x02.md). Determine the file format,
+record checksums, address ranges, gaps and entropy per range. Look for
+a vector table, a plausible instruction set and version strings. Name
+the chip family only with evidence. If the content is encrypted or the
+architecture stays ambiguous, document that and stop. Do not disassemble
+further in this item.
 
-On #22 use the original Blue.exe and AppMain.exe in the Storage Card tree.
+### 3. Find the MICOM replies to open requests
 
-```sh
-lab/.venv/bin/python -I lab/main.py blue-timing \
-  --input "${ROOT}/Storage Card" --rate 48000 --peer-ms 0 --gap-ms 350
-```
+Requires a result from item 2. Locate the serial parser by the known frame
+format in `lab/micom.py`: start byte 0xaa, XOR checksum, acknowledgement
+0xa6. Follow the command dispatch for the requests that the lab leaves
+unanswered, see [the command table](lab.md#micom-after-boot-status). Start
+with the one-byte I/O status read at address 0x90. Document layout and
+conditions of each reply. Changes to the peer are a later item.
 
-Inspect `stop_trials`. Compare the stop and navigation stop controls
-with pause after Play and both track commands. Only the stop controls
-reached 0x27028. The partial PCM count at state +0x334 survived reset.
-The synthetic discard is an experiment. Locate a confirmed boundary
-for old and new PCM before considering any behavioral change. Check
-late WOM_DONE, suspend rejection and duplicate completion ordering.
-Keep all simulations inside the lab. Do not build an update package.
+### 4. DOOM on the main CPU: runtime probe
 
-### 3. Separate USB metadata writes from application work
+The target is a native Windows CE 6.0 program for the MIPS main CPU, not
+for the MICOM and not for the PC. First write a small CE test program
+without any game code. In the desktop profile it should draw a changing
+320 x 200 image scaled to the 800 x 480 display, read a file from `\MD`,
+allocate 16 MiB, read the clock and report touch positions.
+`lab/build.py` currently links one C file with at most 32 imports and no
+C library. Extend it only as far as the probe needs. Emulator speed says
+nothing about the speed of the radio.
 
-On #24 use `MEDIANAV_LAB_USB_SESSION_WRITES=1` with a disposable FAT32
-test volume. Compare fresh sessions at identical refresh counts. Keep
-the host source read-only and compare its hash before and after.
-LG boot and MP3 indexing produced zero requests. On blank media the
-Explorer launches of synctool and synctool_update produced 1618 and 11
-completed writes by refresh 7100. For synctool, refresh 11000 showed
-4637 attempts, 4636 completions and 430 distinct sector addresses.
-Classify sector ranges against the FAT layout without collecting file
-contents. Check whether the writes settle. These controls do not
-establish a completed map update.
+### 5. DOOM on the main CPU: title screen
 
-### 4. Keep two-stick testing isolated
+Build a portable engine such as doomgeneric, which needs six small
+platform functions. Check its license first. A script fetches a pinned
+revision with a known hash into a private cache outside the repository.
+Only the platform layer and the build script belong in Git. Use the
+owner's IWAD or the free Freedoom data on a private stick image. Success
+is the title screen in emulated CE, verified on the guest frame.
 
-#25 documents a local hub attached at the LG boot-status event. The
-normal services CLI still takes a direct stick. Swapping the two tracks
-changed the observed file size with port 1. An empty first disk did
-not produce a track open from port 2. If following up, compare the
-manager's mount notifications and directory enumeration for MD and
-MD2. Do not infer indexing from CE sector reads alone.
+### 6. DOOM on the main CPU: playable
 
-### 5. Exercise the Nav menu
+Add touch controls and a clean exit, then start it from the LG screen in
+the lab. Sound comes last. Installation on the radio is a separate
+decision of the owner.
 
-Run on #26 after building the board library with the baseline commands.
+### 7. LG playback window
 
-```sh
-MEDIANAV_LAB_INPUT="${ROOT}/Storage Card/NK.bin" MEDIANAV_LAB_STORAGE="${MMC}" \
-  MEDIANAV_LAB_MICOM=boot-poll MEDIANAV_LAB_WINDOW=1 MEDIANAV_LAB_NAV_MENU=1 \
-  make -C lab services
-```
+#35 reached playback with a Media tap on the first home refresh. A tap at
+refresh 490 failed. Narrow down the timing window and its cause. Check
+separately whether a naturally saved mode 2 survives the next boot.
 
-Tap Nav on the English home screen. Play all nine Farbjagd targets and
-exit. Open Hardware and select the snapshot explicitly. Only selected
-lab values go into `kernel.lab_snapshot`. Check that menu gestures add
-zero CE samples and that Navigation forwards exactly one down/up pair.
-The original warning screen matched the unmodified run. The game uses
-the isolated MIPS display backend while CE pauses. For a future native
-launcher first verify CE process creation, arguments and return behavior
-in a disposable lab session. The current tool reports emulated hardware.
+## Closed questions
+
+- **Bluetooth track change:** no verified PCM boundary. BT5 shortens a full
+  48 kHz refill by 640 ms in the model.
+- **Bluetooth pause:** the queue count and callback ownership make a small
+  reset patch unsafe, see #34.
+- **Two sticks:** the later MD event replaces MD2 before the first search,
+  see #37. The services CLI keeps one direct stick.
+- **USB writes:** the [sync utilities](lab.md#where-the-sync-utilities-write)
+  settled within the observed interval.
 
 ## Boundaries for every experiment
 
-- Leave the Authentication key dialog unanswered. Do not read, guess
-  or bypass credentials or emulate a successful authentication.
-- Do not install or run anything on a real unit. Phase 5 requires explicit
-  approval. Keep raw traffic local and opt-in. Never publish firmware,
-  images, extracted files, traces or third-party source.
-- Use ASCII in scripts and program code. Support Python 3.9 and 3.12.
-  Give every new success or stop condition a firmware-free negative test.
-  Preserve existing tests. Keep the lab and plan documents current.
-- Use Codex as author and committer via per-command identity. If the
-  connector lacks author fields, use the Codex co-author trailer and
-  verify the committed identity. Leave personal Git settings unchanged.
+See [AGENTS.md](../AGENTS.md#limits).
