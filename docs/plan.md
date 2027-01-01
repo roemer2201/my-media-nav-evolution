@@ -213,6 +213,15 @@ DMA completion now preserves command ready until acknowledged. The lost
 status bit was reproduced in a synthetic transfer only. Compare the model
 with hardware timing if a passive trace becomes available.
 
+## Native CE runtime probe (2027-01-01)
+
+The [MIPS probe](lab.md#native-ce-runtime-probe) ran from a private FAT32
+stick in the 9.1.3 desktop. CE scaled a changing image, read the stick,
+checked 16 MiB page by page and reported clock values and touch coordinates.
+The tick counter advanced while local time stayed at noon in the samples.
+The result covers the emulated desktop only. No engine, game data or
+device installation was needed.
+
 ## Guest audio (2026-12-30)
 
 The optional [I2S monitor](lab.md#guest-i2s-audio) received a 48 kHz
