@@ -11,7 +11,6 @@ from window import Window
 
 NAV = pg.Rect(298, 265, 204, 131)
 BACK = pg.Rect(628, 22, 140, 58)
-DOOM = pg.Rect(32, 398, 736, 66)
 SAVE = pg.Rect(495, 384, 273, 64)
 CARDS = (
     ("Navigation", "Original starten", "#53dbd6"),
@@ -43,9 +42,7 @@ def snapshot(info):
 
 
 class NavWindow(Window):
-    def __init__(self, disk, *, doom=None):
-        self.doom = doom
-        self.doom_error = False
+    def __init__(self, disk):
         self.game_data = compile_app(Path(__file__).parent / "apps" / "Farbjagd.c")
         self.down = self.saved = None
         super().__init__(disk)
@@ -117,22 +114,6 @@ class NavWindow(Window):
             elif info:
                 if hit(SAVE):
                     self.saved = info
-            elif self.doom and hit(DOOM):
-                from doom_launcher import play
-                if any(event.type == pg.QUIT for event in pending):
-                    return "quit"
-                if pg.mixer.get_init():
-                    pg.mixer.pause()
-                    pg.mixer.music.pause()
-                try:
-                    result = play(self.doom, pg)
-                finally:
-                    if pg.mixer.get_init():
-                        pg.mixer.unpause()
-                        pg.mixer.music.unpause()
-                if result == "quit":
-                    return "quit"
-                self.doom_error = result == "error"
             elif hit(TILES[0]):
                 return "nav"
             elif hit(TILES[1]):
@@ -195,10 +176,5 @@ class NavWindow(Window):
                             pg.draw.line(screen, color, (x+j, y+side*34), (x+j, y+side*45), 4)
                 self.label(name, (x, 302), 34, INK)
                 self.label(hint, (x, 340), 21, color)
-            if self.doom:
-                pg.draw.rect(screen, PANEL, DOOM, border_radius=14)
-                title = "DOOM   /   Fehler beim Start - erneut versuchen" if self.doom_error else "DOOM   /   Auf dem PC starten"
-                self.label(title, DOOM.center, 26, "#ffb474")
-            else:
-                self.label("Nur in dieser Sitzung", (400, 431), 21, MUTED)
+            self.label("Nur in dieser Sitzung", (400, 431), 21, MUTED)
         pg.display.flip()

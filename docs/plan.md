@@ -213,10 +213,6 @@ runs Farbjagd separately and reports selected counters from the paused
 board. The original warning appeared after choosing Navigation. A device
 launcher, physical inventory and a working map are outside this result.
 
-The optional [DOOM launcher](lab.md#doom-on-the-emulator-pc) uses a local
-PC engine and an explicit user IWAD. No CE game binary or assets are
-included. A native port would need a separate performance and input test.
-
 ## Lab update (2026-12-28)
 
 The guest TLB refill handler now services the mapped store after OEMInit.
