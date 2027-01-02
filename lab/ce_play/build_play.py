@@ -1,9 +1,15 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Cross-build the single-player CE adapter from pinned sources and a private IWAD."""
+"""Cross-build the single-player CE adapter from pinned sources and a private IWAD.
+
+From the repository root, after make -C lab setup:
+  lab/.venv/bin/python -I lab/ce_play/build_play.py --work /absolute/private/path \\
+    --iwad /absolute/path/to/freedoom1.wad --self-test
+
+The self test plays the MIPS program without CE firmware. For a manual run use
+the printed stick.img in the desktop profile and open My Device, MD, Play.
+"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import hashlib
-import importlib.util
 from pathlib import Path
 import struct
 import subprocess
@@ -14,32 +20,15 @@ HERE = Path(__file__).resolve().parent
 LAB = HERE.parent
 sys.path.insert(0, str(LAB))
 from build import CODE, GUI_API, pack_pe
+from ce_play.play_check import self_test, symbols_of
+from ce_title import build_title as title
 
-TITLE = "4e7a13bae59d17ceae86c5e761d399d763d33d47"
-BUILDER = "2d7dbca5cac069c6eb849cfebad2efa3ed00c073febc71df07475b95a6f8090a"
 PREFIX = 1024
 MODULES = """doomgeneric doomstat d_main g_game m_argv m_misc w_file w_wad z_zone
 i_video i_input v_video m_bbox tables info d_items m_fixed m_random
 p_ceilng p_doors p_enemy p_floor p_inter p_lights p_map p_maputl p_mobj
 p_plats p_pspr p_setup p_sight p_spec p_switch p_telept p_tick p_user
 r_bsp r_data r_draw r_main r_plane r_segs r_sky r_things""".split()
-
-
-def title_builder(tmp):
-    # #42 may still be under review. Reuse its exact source and license
-    # verification instead of vendoring the engine or a second downloader.
-    path = LAB / "ce_title/build_title.py"
-    if not path.is_file():
-        source = subprocess.check_output(["git", "show", TITLE + ":lab/ce_title/build_title.py"], cwd=LAB)
-        path = tmp / "build_title.py"
-        path.write_bytes(source)
-    if hashlib.sha256(path.read_bytes()).hexdigest() != BUILDER:
-        raise ValueError("unexpected title builder revision")
-    spec = importlib.util.spec_from_file_location("build_title", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.LAB = LAB
-    return module
 
 
 def check_wad(data):
@@ -59,7 +48,7 @@ def check_wad(data):
         raise ValueError("need a playable IWAD, not the title fixture")
 
 
-def imports(title):
+def imports():
     gui = {k: GUI_API[k] for k in (265, 912, 923, 924, 931, 935, 945)}
     return {**title.IMPORTS, **gui, 653: "sscanf", 729: "_snprintf", 864: "PeekMessageW", 525: "VirtualFree",
             173: "SetFilePointer", 708: "SetCapture", 709: "ReleaseCapture",
@@ -112,10 +101,10 @@ SECTIONS {
         elf = ELFFile(stream)
         linked = {s.name for s in elf.get_section_by_name(".symtab").iter_symbols() if s["st_size"]}
         required = {"G_InitNew", "P_SetupLevel", "P_Ticker", "R_RenderPlayerView",
-                    "D_PageDrawer", "I_FinishUpdate", "DG_DrawFrame"}
+                    "D_PageDrawer", "I_FinishUpdate", "DG_DrawFrame", "G_DoCompleted"}
         if not required <= linked:
             raise ValueError(f"missing engine functions: {sorted(required - linked)}")
-        return pack_pe(elf, list(apis), prefix_size=PREFIX)
+        return pack_pe(elf, list(apis), prefix_size=PREFIX), symbols_of(elf)
 
 
 def stick_image(path, app, wad):
@@ -130,7 +119,7 @@ def stick_image(path, app, wad):
         volume.writebytes("/PLAY.WAD", wad)
 
 
-def build(work, iwad):
+def build(work, iwad, *, check=False):
     work = work.expanduser().resolve()
     if work == LAB.parent or LAB.parent in work.parents:
         raise ValueError("use a private directory outside the repository")
@@ -139,10 +128,11 @@ def build(work, iwad):
     check_wad(data)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         folder = Path(tmp)
-        title = title_builder(folder)
         title.engine(work, folder)
-        apis = imports(title)
-        app = compile_game(folder, apis, len(data))
+        apis = imports()
+        app, symbols = compile_game(folder, apis, len(data))
+        if check:
+            self_test(app, data, symbols)
         target = Path(tempfile.mkdtemp(prefix="ce-play-", dir=work))
         (target / "LICENSE").write_bytes((folder / "LICENSE").read_bytes())
         stick = target / "stick.img"
@@ -155,8 +145,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--iwad", type=Path, required=True, help="trusted private Freedoom IWAD")
+    parser.add_argument("--self-test", action="store_true", help="play the MIPS image without CE firmware")
     args = parser.parse_args()
-    build(args.work, args.iwad)
+    build(args.work, args.iwad, check=args.self_test)
 
 
 if __name__ == "__main__":

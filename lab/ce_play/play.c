@@ -15,14 +15,19 @@
 #include "p_tick.h"
 #include "r_main.h"
 #include "s_sound.h"
+#include "statdump.h"
 #include "v_video.h"
 #include "w_wad.h"
+#include "wi_stuff.h"
 #include "z_zone.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
 
 extern void R_ExecuteSetViewSize(void);
+extern void G_DoLoadLevel(void);
+extern void G_DoCompleted(void);
+extern void G_DoWorldDone(void);
 extern void *VirtualAlloc(void *, UINT, UINT, UINT);
 extern int VirtualFree(void *, UINT, UINT);
 extern UINT CreateFileW(Text, UINT, UINT, void *, UINT, UINT, UINT);
@@ -44,7 +49,7 @@ static UINT window, file = ~0u;
 static byte *zone;
 static unsigned short *bitmap;
 static struct pointer finger;
-static int closing, playing, painted;
+static int closing, playing, painted, moved;
 static enum action tap;
 static wad_file_t wad;
 extern wad_file_class_t stdc_wad_file;
@@ -120,6 +125,8 @@ int printf(const char *fmt, ...) { return 0; }
 void NetUpdate(void) {}
 void ST_Start(void) {}
 void HU_Start(void) {}
+void WI_Start(wbstartstruct_t *stats) {}  /* no intermission screen */
+void StatCopy(wbstartstruct_t *stats) {}
 void S_StartMusic(int track) {}
 void S_Start(void) {}
 void S_StopSound(mobj_t *origin) {}
@@ -218,23 +225,76 @@ void DG_Init(void)
     if (!window) I_Error("window failed");
 }
 
-static void new_level(void)
+/* Same order as D_IdentifyVersion. A wrong mode asks for missing textures. */
+static void identify(void)
+{
+    gamemission = doom;
+    if (W_CheckNumForName("MAP01") >= 0) {
+        gamemode = commercial;
+        gamemission = doom2;
+    } else if (W_CheckNumForName("E4M1") >= 0) gamemode = retail;
+    else if (W_CheckNumForName("E3M1") >= 0) gamemode = registered;
+    else gamemode = shareware;
+    gameversion = gamemode == retail ? exe_ultimate : exe_doom_1_9;
+}
+
+static void loaded(void)
+{
+    if (!players[0].mo) I_Error("missing player start");
+    painted = 0;
+    OutputDebugStringW(L"CE play: level loaded");
+}
+
+static void new_game(int episode)
 {
     if (!playing) {
-        gamemode = W_CheckNumForName("MAP01") >= 0 ? commercial : retail;
-        gamemission = gamemode == commercial ? doom2 : doom;
-        gameversion = gamemode == commercial ? exe_doom_1_9 : exe_ultimate;
+        identify();
         playeringame[0] = true;
         precache = false;
         R_Init();
         P_Init();
         R_ExecuteSetViewSize();
     }
-    G_InitNew(sk_easy, 1, 1);
-    if (!players[0].mo) I_Error("missing player start");
+    G_InitNew(sk_easy, episode, 1);
     playing = 1;
-    painted = 0;
-    OutputDebugStringW(L"CE play: level loaded");
+    loaded();
+}
+
+/* Keep weapons and health. After the last map continue with the next episode. */
+static void next_level(void)
+{
+    char first[] = "E1M1";
+    int finished = gamemode == commercial && gamemap == 30;
+    first[1] += gameepisode;
+    G_DoCompleted();
+    if (finished || gameaction == ga_victory) {
+        new_game(gamemode != commercial && W_CheckNumForName(first) >= 0 ? gameepisode + 1 : 1);
+        return;
+    }
+    G_DoWorldDone();
+    loaded();
+}
+
+/* The engine maps number keys to two weapons: fist or chainsaw, and both
+ * shotguns. Visit every owned weapon once without getting stuck there.
+ */
+static int weapon_button(const player_t *p)
+{
+    static const byte order[NUMWEAPONS] = {
+        wp_chainsaw, wp_fist, wp_pistol, wp_supershotgun, wp_shotgun,
+        wp_chaingun, wp_missile, wp_plasma, wp_bfg
+    };
+    int at = 0;
+    if (p->pendingweapon != wp_nochange) return 0;
+    while (order[at] != p->readyweapon) ++at;
+    for (int i = 1; i < NUMWEAPONS; ++i) {
+        int w = order[(at + i) % NUMWEAPONS];
+        if (!p->weaponowned[w] ||
+            (w == wp_fist && p->weaponowned[wp_chainsaw] && !p->powers[pw_strength])) continue;
+        w = w == wp_chainsaw ? wp_fist : w == wp_supershotgun ? wp_shotgun : w;
+        return BT_CHANGE | (w << BT_WEAPONSHIFT);
+    }
+    return 0;
 }
 
 static void tick(enum action a)
@@ -251,23 +311,17 @@ static void tick(enum action a)
     case STEP_RIGHT: cmd.sidemove = 24; break;
     case FIRE: cmd.buttons = BT_ATTACK; break;
     case USE: cmd.buttons = BT_USE; break;
-    case WEAPON:
-        for (int i = 1; i < NUMWEAPONS; ++i) {
-            int w = (p->readyweapon + i) % NUMWEAPONS;
-            if (p->weaponowned[w]) {
-                cmd.buttons = BT_CHANGE | (w << BT_WEAPONSHIFT);
-                break;
-            }
-        }
-        break;
+    case WEAPON: cmd.buttons = weapon_button(p); break;
     default: break;
     }
     p->cmd = cmd;
     fixed_t x = p->mo->x, y = p->mo->y;
     P_Ticker();
     ++gametic;
-    if (a == FORWARD && (p->mo->x != x || p->mo->y != y))
+    if (!moved && a == FORWARD && (p->mo->x != x || p->mo->y != y)) {
+        moved = 1;  /* one line, not one per tic on the serial port */
         OutputDebugStringW(L"CE play: moved");
+    }
     R_RenderPlayerView(p);
     I_FinishUpdate();
 }
@@ -303,7 +357,12 @@ int start(void)
         if (closing) break;
         enum action a = tap ? tap : sample(&finger);
         tap = IDLE;
-        if (a == RESTART || (playing && players[0].playerstate == PST_REBORN)) new_level();
+        if (a == RESTART) new_game(1);
+        else if (playing && gameaction == ga_completed) next_level();
+        else if (playing && players[0].playerstate == PST_REBORN) {
+            G_DoLoadLevel();  /* this map again, as in the original */
+            loaded();
+        }
         if (playing) tick(a);
         UINT elapsed = DG_GetTicksMs() - before;
         if (elapsed < 1000 / TICRATE) DG_SleepMs(1000 / TICRATE - elapsed);

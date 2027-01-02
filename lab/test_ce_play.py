@@ -47,7 +47,8 @@ class BuildTest(unittest.TestCase):
             game.pack_pe(elf, list(range(65)), prefix_size=game.PREFIX)
 
     def test_build_cli(self):
-        with patch.object(sys, "argv", ["build_play.py", "--work", "/private", "--iwad", "input.wad"]), \
-                patch.object(game, "build") as build:
-            game.main()
-            build.assert_called_once_with(Path("/private"), Path("input.wad"))
+        for flags, check in (([], False), (["--self-test"], True)):
+            with patch.object(sys, "argv", ["build_play.py", "--work", "/private", "--iwad", "input.wad", *flags]), \
+                    patch.object(game, "build") as build:
+                game.main()
+                build.assert_called_once_with(Path("/private"), Path("input.wad"), check=check)
