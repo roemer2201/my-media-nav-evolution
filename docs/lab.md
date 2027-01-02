@@ -1008,6 +1008,9 @@ interface. Explorer remained responsive to Back.
 
 ### Optional MICOM experiment
 
+The peer is synthetic. The [static check of the 9.1.3 MICOM image](firmware-hex.md)
+left the processor type unresolved.
+
 By default `services` has no peer. From the repository root, use the same
 inputs as the [services test](#trace-lg-services) and run
 
