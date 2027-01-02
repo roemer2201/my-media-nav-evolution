@@ -90,26 +90,6 @@ the chip family only with evidence. If the content is encrypted or the
 architecture stays ambiguous, document that and stop. Do not disassemble
 further in this item.
 
-### 3. Find the MICOM replies to open requests
-
-Requires a result from item 2. Locate the serial parser by the known frame
-format in `lab/micom.py`: start byte 0xaa, XOR checksum, acknowledgement
-0xa6. Follow the command dispatch for the requests that the lab leaves
-unanswered, see [the command table](lab.md#micom-after-boot-status). Start
-with the one-byte I/O status read at address 0x90. Document layout and
-conditions of each reply. Changes to the peer are a later item.
-
-### 4. DOOM on the main CPU: runtime probe
-
-The target is a native Windows CE 6.0 program for the MIPS main CPU, not
-for the MICOM and not for the PC. First write a small CE test program
-without any game code. In the desktop profile it should draw a changing
-320 x 200 image scaled to the 800 x 480 display, read a file from `\MD`,
-allocate 16 MiB, read the clock and report touch positions.
-`lab/build.py` currently links one C file with at most 32 imports and no
-C library. Extend it only as far as the probe needs. Emulator speed says
-nothing about the speed of the radio.
-
 ### 5. DOOM on the main CPU: title screen
 
 Build a portable engine such as doomgeneric, which needs six small
@@ -133,6 +113,11 @@ separately whether a naturally saved mode 2 survives the next boot.
 
 ## Closed questions
 
+- **Item 3.** The [MICOM reply analysis](micom-replies.md) traces the
+  I/O read at 0x90 and the other requests in scope. The serial vectors
+  and register accesses support a conditional decoding despite the
+  unresolved part number in [#39](https://github.com/roemer2201/my-media-nav-evolution/pull/39).
+  The code query was excluded. The lab peer is unchanged.
 - **Bluetooth track change:** no verified PCM boundary. BT5 shortens a full
   48 kHz refill by 640 ms in the model.
 - **Bluetooth pause:** the queue count and callback ownership make a small
@@ -141,6 +126,10 @@ separately whether a naturally saved mode 2 survives the next boot.
   see #37. The services CLI keeps one direct stick.
 - **USB writes:** the [sync utilities](lab.md#where-the-sync-utilities-write)
   settled within the observed interval.
+- **Item 4.** The [native MIPS runtime probe](lab.md#native-ce-runtime-probe)
+  ran in the 9.1.3 CE desktop. Image scaling, a file read from `\MD`,
+  the 16 MiB page check and touch passed. Guest ticks advanced while
+  the sampled local time stayed at noon. No game code or hardware test.
 
 ## Boundaries for every experiment
 
