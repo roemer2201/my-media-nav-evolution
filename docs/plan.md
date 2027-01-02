@@ -227,6 +227,14 @@ The tick counter advanced while local time stayed at noon in the samples.
 The result covers the emulated desktop only. No engine, game data or
 device installation was needed.
 
+## Native CE game (2027-01-02)
+
+The [CE port](lab.md#native-ce-game) shows the title in the 9.1.3 desktop.
+The single-player program passes a self test on the emulated MIPS CPU
+without firmware. Next come a run under the CE kernel, the start from the
+LG screen and sound effects, see the [work queue](next-session.md#work-queue).
+Installation on the radio is a separate decision of the owner.
+
 ## Guest audio (2026-12-30)
 
 The optional [I2S monitor](lab.md#guest-i2s-audio) received a 48 kHz

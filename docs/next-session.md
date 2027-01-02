@@ -1,10 +1,11 @@
-# Media Nav Evolution lab handoff, 2027-01-01
+# Media Nav Evolution lab handoff, 2027-01-02
 
 ## Start here
 
 Fetch origin and check the current branch, active PRs and their CI
-before relying on this snapshot. Main at `bf4607f` contains #22 through
-#27, followed by these merge commits in order. Branches were retained.
+before relying on this snapshot. Main at `77f82c1` contains #22 through
+#38. The merges up to `bf4607f` are listed here, followed by #36, #34,
+#35, #37 and #38. Branches were retained.
 
 | PR | Tested head | Merge | Scope |
 |---|---|---|---|
@@ -19,18 +20,16 @@ The standing rules for every session are in [AGENTS.md](../AGENTS.md).
 
 ## Reviewed and waiting for the merge
 
-Claude reviewed these heads on 2027-01-01 without firmware. They merge
-without conflicts in any order and pass the firmware-free suites together.
+Claude reviewed these branches on 2027-01-02 without CE firmware. They
+merge without conflicts in this order. #43 contains the other four.
 
-| PR or branch | Head | Result |
-|---|---|---|
-| [34](https://github.com/roemer2201/my-media-nav-evolution/pull/34) | 9a84492 | A small Bluetooth pause patch is unsafe on this evidence |
-| [35](https://github.com/roemer2201/my-media-nav-evolution/pull/35) | 4df7ed6 | The LG player plays a USB track after an early Media tap |
-| [37](https://github.com/roemer2201/my-media-nav-evolution/pull/37) | 374b0f0 | MgrUSB receives both mounts but searches only MD |
-| claude/remove-pc-doom | 34bf034 | Removes the PC launcher, no PR yet |
-
-The plans, the working agreement and this handoff are already in main
-through [#36](https://github.com/roemer2201/my-media-nav-evolution/pull/36).
+| PR | Result |
+|---|---|
+| [39](https://github.com/roemer2201/my-media-nav-evolution/pull/39) | MICOM image layout, processor not identified |
+| [40](https://github.com/roemer2201/my-media-nav-evolution/pull/40) | Predicted MICOM replies to the open requests |
+| [41](https://github.com/roemer2201/my-media-nav-evolution/pull/41) | Runtime probe on the CE desktop |
+| [42](https://github.com/roemer2201/my-media-nav-evolution/pull/42) | Title screen on the CE desktop |
+| [43](https://github.com/roemer2201/my-media-nav-evolution/pull/43) | Playable on the emulated CPU, **draft**, not yet run in CE |
 
 ## Reproduce the baseline
 
@@ -75,30 +74,32 @@ Remove an item here when its PR is ready for review.
 
 ### 1. Merge the reviewed work
 
-Open a PR for claude/remove-pc-doom. Merge all four privately, run the
-complete firmware suites once and the playback check from #35. Then merge
-#34, #35, #37 and the DOOM removal with merge commits. Run the suites on
-main again. No new features in this session.
+Run the complete firmware suites once on the combined heads of #39 to
+#42, then merge these four in order with merge commits. Leave #43 open.
+No new features in this session.
 
-**Item 2 closed with an inconclusive result.** The [static check of
-firmware.hex](firmware-hex.md) found a plausible vector table shared by
-multiple processor families. Item 3 remains blocked until the target is
-confirmed. No disassembly was performed.
+### 6a. DOOM on the main CPU: run the game in CE
 
-### 5. DOOM on the main CPU: title screen
+Continue on #43. Build the stick with `--self-test`, see
+[the game](lab.md#native-ce-game). Boot the desktop profile with the 9.1.3
+kernel, open the program from `\MD`, tap **Start**, walk, fire and leave
+with **Ende**. Success needs the serial lines `title`, `level loaded`,
+`moved` and `exit` in this order, a changing guest picture and the
+original Explorer view afterwards. Add this as an optional firmware check
+next to the title check of `build_title.py`. Fix only what fails here.
 
-Build a portable engine such as doomgeneric, which needs six small
-platform functions. Check its license first. A script fetches a pinned
-revision with a known hash into a private cache outside the repository.
-Only the platform layer and the build script belong in Git. Use the
-owner's IWAD or the free Freedoom data on a private stick image. Success
-is the title screen in emulated CE, verified on the guest frame.
+### 6b. DOOM on the main CPU: start from the LG screen
 
-### 6. DOOM on the main CPU: playable
+Requires 6a. Find out how AppMain starts the navigation program after the
+caution screen and how it reacts when that program ends. Then choose the
+smallest way to start the game from the LG screen in a private lab image
+and to return to it. Change only the private copy. Keep the normal
+navigation available. Record a negative result as well.
 
-Add touch controls and a clean exit, then start it from the LG screen in
-the lab. Sound comes last. Installation on the radio is a separate
-decision of the owner.
+### 6c. DOOM on the main CPU: sound effects
+
+Requires 6a. Play effects through `waveOut` as `lab/apps/speaker.c` does.
+The engine hooks are empty stubs in `play.c`. Music stays out of scope.
 
 ### 7. LG playback window
 
@@ -106,8 +107,18 @@ decision of the owner.
 refresh 490 failed. Narrow down the timing window and its cause. Check
 separately whether a naturally saved mode 2 survives the next boot.
 
+### 8. Answer the I/O status read
+
+Use the [predicted reply](micom-replies.md#io-status-at-address-0x90) in a
+separate, opt-in mode of `lab/micom.py`. The status byte is an input of the
+experiment, not a measured value. Compare timeouts, LG startup and playback
+with `boot-poll`. The existing modes stay unchanged.
+
 ## Closed questions
 
+- **Item 2.** The [static check of firmware.hex](firmware-hex.md) found a
+  plausible vector table shared by several processor families. #40 uses a
+  decoding hypothesis that fits the serial vectors. The part is unknown.
 - **Item 3.** The [MICOM reply analysis](micom-replies.md) traces the
   I/O read at 0x90 and the other requests in scope. The serial vectors
   and register accesses support a conditional decoding despite the
@@ -125,6 +136,8 @@ separately whether a naturally saved mode 2 survives the next boot.
   ran in the 9.1.3 CE desktop. Image scaling, a file read from `\MD`,
   the 16 MiB page check and touch passed. Guest ticks advanced while
   the sampled local time stayed at noon. No game code or hardware test.
+- **Item 5.** The [title path](lab.md#native-ce-game) drew the FreeDM title
+  in the 9.1.3 desktop, checked on two guest frames.
 
 ## Boundaries for every experiment
 

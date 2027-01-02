@@ -1711,6 +1711,43 @@ The first two `GetTickCount` samples were 118492 and 127716 ms.
 time. These observations establish neither clock accuracy nor speed on
 the radio. No game code or data is involved.
 
+### Native CE game
+
+The goal is DOOM as a native program for the MIPS main CPU. Two steps use
+[doomgeneric](https://github.com/ozkl/doomgeneric) at a pinned revision. The
+scripts fetch it into a private directory outside the repository. Only the
+CE layer is in Git, under GPL-2.0 like the engine. No game data is included.
+
+`lab/ce_title` shows only the title picture. `lab/ce_play` contains the
+single-player game with touch controls. Use the free Freedoom data or your
+own IWAD. Commercial, registered and shareware data are told apart by
+their maps.
+
+```sh
+make -C lab setup
+lab/.venv/bin/python -I lab/ce_play/build_play.py --work /absolute/private/path \
+  --iwad /absolute/path/to/freedoom1.wad --self-test
+```
+
+The script prints the path of a FAT32 stick with `Play.exe` and `PLAY.WAD`.
+Use it in the [desktop profile](#boot-the-windows-ce-desktop) and open **My
+Device**, **MD**, **Play**. Each side of the picture has six buttons. Hold
+**Vor**, **Links**, **Rechts**, **Zurueck**, **Seit**, **Feuer** or **Laufen**.
+Tap **Start**, **Waffe** and **Ende**. **Nutzen** opens doors and restarts
+the map after death. The program handles one finger at a time.
+
+**Checked without firmware.** The self test runs the linked program on the
+emulated MIPS CPU with substitutes for the CE calls. It starts a game, moves,
+fires, selects every weapon, completes each map of the first episode or all
+30 regular maps, respawns on the same map and leaves. Files, memory, the
+window and the touch capture are released, also in eight error cases. The
+test sets the values for a completed map and for death directly.
+Freedoom 0.13.0 phases 1 and 2 and the shareware 1.9 data passed.
+
+**Open.** The game has not run under the CE kernel yet, neither in the
+desktop nor from LG. There is no sound, status bar, intermission, menu or
+saved game. Nothing here measures the speed of the radio.
+
 ### Compiler and standalone demo limits
 
 The experimental build uses Zig's Clang and LLD to compile one freestanding
