@@ -57,10 +57,15 @@ Caveat: if the rollback package stays on the USB stick, it will be offered again
 - Repack: the original package is rebuilt byte-identically by tools/lgu_build.py.
 
 ## Open questions
+- Which board revision matches this 9.1.3 build? The [MICOM image layout](firmware-hex.md)
+  is consistent with several processors.
 - Does the Dacia Media Nav Evolution Toolbox offer any system update for v1 ("9.4" forum mention)?
 - Exact software version on the unit; availability of an official 9.1.3 package for a hash comparison.
 - MCU response when the CE updater requests another flash of the same firmware.hex.
 - Which MICOM messages follow the first boot status on real units?
+  The [static reply analysis](micom-replies.md) covers the immediate
+  responses to the observed requests in scope. Actual input levels and
+  delivery timing remain unverified.
 - What else does the navigation program require after it starts from Storage Card4?
 
 ## USB hub and two sticks (2026-12-31)
@@ -212,6 +217,23 @@ library versions, leaving the historical native crash unexplained.
 DMA completion now preserves command ready until acknowledged. The lost
 status bit was reproduced in a synthetic transfer only. Compare the model
 with hardware timing if a passive trace becomes available.
+
+## Native CE runtime probe (2027-01-01)
+
+The [MIPS probe](lab.md#native-ce-runtime-probe) ran from a private FAT32
+stick in the 9.1.3 desktop. CE scaled a changing image, read the stick,
+checked 16 MiB page by page and reported clock values and touch coordinates.
+The tick counter advanced while local time stayed at noon in the samples.
+The result covers the emulated desktop only. No engine, game data or
+device installation was needed.
+
+## Native CE game (2027-01-02)
+
+The [CE port](lab.md#native-ce-game) shows the title in the 9.1.3 desktop.
+The single-player program passes a self test on the emulated MIPS CPU
+without firmware. Next come a run under the CE kernel, the start from the
+LG screen and sound effects, see the [work queue](next-session.md#work-queue).
+Installation on the radio is a separate decision of the owner.
 
 ## Guest audio (2026-12-30)
 
