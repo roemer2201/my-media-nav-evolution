@@ -1252,7 +1252,8 @@ described above. Their uses of the result differ.
   stored reply at 0x185d8. On success 0x185f0 branches to 0x186a4,
   copies the returned payload and returns its length at 0x186cc. The
   group 13 receive path stores data at 0x18bcc. An ACK alone supplies no
-  read result. The required contents are unknown.
+  read result. The [static MICOM analysis](micom-replies.md#read-replies-group-5)
+  identifies the sources and lengths for the reads in scope.
 - Group 6 uses SendWriteCmd (0x18700). The payload has four address bytes
   plus the write count (0x187f4, 0x18814-0x18830). A successful wait at
   0x18844-0x1884c goes to 0x188b8 without reading a payload. An ACK could
@@ -1289,6 +1290,11 @@ illumination flag and 0x248d8-0x248ec turns 0x04 into the ignition flag.
 The branch at 0x248b4-0x248d0 also stores a boolean from 0x20 at offset
 0xaed. Its meaning is unverified. These masks do not establish the actual
 state of a vehicle, the other bits or a valid complete response.
+
+The [MICOM handler for 0x90](micom-replies.md#io-status-at-address-0x90)
+builds a manager 1, group 13 frame with one input-dependent status byte
+under the documented decoding assumptions. The lab still counts these
+requests without answering them.
 
 #### What triggers AppMain
 
@@ -1652,6 +1658,58 @@ window and drawing calls. The example starts at 98.4 MHz. Press **+** for
 98.5 MHz, then **EXIT** to return to Explorer. The FM dial is a simulation.
 This path was exercised with the 9.1.3 kernel and is included in the optional
 firmware tests. It has no installation step on the physical radio.
+
+### Native CE runtime probe
+
+[probe.c](../lab/apps/probe.c) runs under the 9.1.3 CE desktop on the
+emulated MIPS main CPU. It uses all 32 import slots in the existing
+single-file builder. It needs full CE. The standalone `demo` and `run`
+commands lack the required APIs.
+
+Set `NK` to the absolute path of the original 9.1.3 `NK.bin`. From the
+repository root, build a temporary FAT32 stick with four known test bytes.
+
+```sh
+make -C lab setup
+work="$(mktemp -d)"
+lab/.venv/bin/python -I lab/main.py build --input lab/apps/probe.c --output "${work}/Demo.exe"
+lab/.venv/bin/python -I - "${work}" <<'PY'
+import sys
+from pathlib import Path
+from pyfatfs.PyFat import PyFat
+from pyfatfs.PyFatFS import PyFatFS
+
+stick = Path(sys.argv[1]) / "stick.img"
+stick.touch(exist_ok=False)
+fat = PyFat()
+fat.mkfs(str(stick), 32, size=64 << 20, volume_id=121)
+fat.close()
+with PyFatFS(str(stick)) as volume:
+    volume.writebytes("/Demo.exe", (stick.parent / "Demo.exe").read_bytes())
+    volume.writebytes("/PROBE.BIN", bytes.fromhex("00 5A C3 FF"))
+PY
+MEDIANAV_LAB_INPUT="${NK}" MEDIANAV_LAB_USB="${work}/stick.img" make -C lab desktop
+```
+
+In **My Device** open **MD** and double-click **Demo**. Tap a color bar
+to display the release coordinates in screen pixels. **EXIT** at the top
+right frees the buffer and returns to Explorer.
+
+**Observed on 9.1.3 in the lab.** The 6,144-byte executable reserved and
+committed 16 MiB and checked one word per 4 KiB page before reusing the
+start of that memory for a 320 x 200 RGB565 image. CE scaled the eight
+bars to 100 pixels each across the 800 x 480 display. The white stripe
+moved. Composing the frame off-screen kept the labels visible during
+scaling. The first four bytes of `\MD\PROBE.BIN` appeared as `005AC3FF`.
+A missing file reports `OPEN FAILED`, a short or failed read `READ FAILED`.
+The optional board test sent a tap at (327, 176). Both the guest display
+and serial output showed `TOUCH  327 / 176`. After **EXIT**, the Explorer
+address bar matched the original `\MD` view.
+
+The first two `GetTickCount` samples were 118492 and 127716 ms.
+`GetLocalTime` read 12:00:00 in both. The tick counter measures guest
+time. These observations establish neither clock accuracy nor speed on
+the radio. No game code or data is involved.
 
 ### Compiler and standalone demo limits
 
