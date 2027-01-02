@@ -1249,7 +1249,8 @@ described above. Their uses of the result differ.
   stored reply at 0x185d8. On success 0x185f0 branches to 0x186a4,
   copies the returned payload and returns its length at 0x186cc. The
   group 13 receive path stores data at 0x18bcc. An ACK alone supplies no
-  read result. The required contents are unknown.
+  read result. The [static MICOM analysis](micom-replies.md#read-replies-group-5)
+  identifies the sources and lengths for the reads in scope.
 - Group 6 uses SendWriteCmd (0x18700). The payload has four address bytes
   plus the write count (0x187f4, 0x18814-0x18830). A successful wait at
   0x18844-0x1884c goes to 0x188b8 without reading a payload. An ACK could
@@ -1286,6 +1287,11 @@ illumination flag and 0x248d8-0x248ec turns 0x04 into the ignition flag.
 The branch at 0x248b4-0x248d0 also stores a boolean from 0x20 at offset
 0xaed. Its meaning is unverified. These masks do not establish the actual
 state of a vehicle, the other bits or a valid complete response.
+
+The [MICOM handler for 0x90](micom-replies.md#io-status-at-address-0x90)
+builds a manager 1, group 13 frame with one input-dependent status byte
+under the documented decoding assumptions. The lab still counts these
+requests without answering them.
 
 #### What triggers AppMain
 

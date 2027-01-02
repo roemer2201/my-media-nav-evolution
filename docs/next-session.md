@@ -90,15 +90,6 @@ the chip family only with evidence. If the content is encrypted or the
 architecture stays ambiguous, document that and stop. Do not disassemble
 further in this item.
 
-### 3. Find the MICOM replies to open requests
-
-Requires a result from item 2. Locate the serial parser by the known frame
-format in `lab/micom.py`: start byte 0xaa, XOR checksum, acknowledgement
-0xa6. Follow the command dispatch for the requests that the lab leaves
-unanswered, see [the command table](lab.md#micom-after-boot-status). Start
-with the one-byte I/O status read at address 0x90. Document layout and
-conditions of each reply. Changes to the peer are a later item.
-
 ### 5. DOOM on the main CPU: title screen
 
 Build a portable engine such as doomgeneric, which needs six small
@@ -122,6 +113,11 @@ separately whether a naturally saved mode 2 survives the next boot.
 
 ## Closed questions
 
+- **Item 3.** The [MICOM reply analysis](micom-replies.md) traces the
+  I/O read at 0x90 and the other requests in scope. The serial vectors
+  and register accesses support a conditional decoding despite the
+  unresolved part number in [#39](https://github.com/roemer2201/my-media-nav-evolution/pull/39).
+  The code query was excluded. The lab peer is unchanged.
 - **Bluetooth track change:** no verified PCM boundary. BT5 shortens a full
   48 kHz refill by 640 ms in the model.
 - **Bluetooth pause:** the queue count and callback ownership make a small
