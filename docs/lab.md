@@ -1744,6 +1744,9 @@ window and the touch capture are released, also in eight error cases. The
 test sets the values for a completed map and for death directly.
 Freedoom 0.13.0 phases 1 and 2 and the shareware 1.9 data passed.
 
+CI does not download the engine, so it cannot build these two programs. Run
+both self tests after a change to `lab/apps/ce.h` or `lab/build.py`.
+
 **Open.** The game has not run under the CE kernel yet, neither in the
 desktop nor from LG. There is no sound, status bar, intermission, menu or
 saved game. Nothing here measures the speed of the radio.

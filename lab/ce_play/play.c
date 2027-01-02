@@ -28,20 +28,12 @@ extern void R_ExecuteSetViewSize(void);
 extern void G_DoLoadLevel(void);
 extern void G_DoCompleted(void);
 extern void G_DoWorldDone(void);
-extern void *VirtualAlloc(void *, UINT, UINT, UINT);
-extern int VirtualFree(void *, UINT, UINT);
-extern UINT CreateFileW(Text, UINT, UINT, void *, UINT, UINT, UINT);
 extern UINT SetFilePointer(UINT, int, void *, UINT);
-extern int ReadFile(UINT, void *, UINT, UINT *, void *);
-extern int CloseHandle(UINT);
-extern UINT GetTickCount(void);
 extern void Sleep(UINT);
 extern void ExitThread(UINT) __attribute__((noreturn));
 extern int PeekMessageW(Message *, UINT, UINT, UINT, UINT);
 extern UINT SetCapture(UINT);
 extern int ReleaseCapture(void);
-extern int StretchDIBits(UINT, int, int, int, int, int, int, int, int,
-                         const void *, const void *, UINT, UINT);
 
 int gametic, ticdup = 1, screenblocks = 11, detailLevel;
 boolean menuactive;
@@ -159,11 +151,11 @@ static void panel(UINT dc)
 
 static void present(void)
 {
-    static const UINT info[] = {40, 320, 200, 1 | (16 << 16), 3, 128000,
-                                0, 0, 0, 0, 0xf800, 0x07e0, 0x001f};
+    static const BitmapInfo info = {40, 320, 200, 1, 16, 3, 128000,
+                                    0, 0, 0, 0, {0xf800, 0x07e0, 0x001f}};
     UINT dc = GetDC(window);
     if (!dc) I_Error("no DC");
-    int rows = StretchDIBits(dc, 80, 0, 640, 480, 0, 0, 320, 200, bitmap, info, 0, 0xcc0020);
+    int rows = StretchDIBits(dc, 80, 0, 640, 480, 0, 0, 320, 200, bitmap, &info, 0, 0xcc0020);
     if (!painted) panel(dc);
     painted = 1;
     ReleaseDC(window, dc);
